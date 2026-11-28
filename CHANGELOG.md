@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.48.3](https://github.com/gbasin/agentboard/compare/v0.48.2...v0.48.3) (2026-11-28)
+
+
+### Bug Fixes
+
+* keep Claude fork prompts off parent session cards ([#619](https://github.com/gbasin/agentboard/issues/619)) ([a6c0723](https://github.com/gbasin/agentboard/commit/a6c07235b03083566dfe7703094e0dcdc8b6929b))
+
 ## [0.48.2](https://github.com/gbasin/agentboard/compare/v0.48.1...v0.48.2) (2026-11-24)
 
 
