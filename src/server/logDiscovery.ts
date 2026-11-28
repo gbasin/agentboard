@@ -312,6 +312,15 @@ export function inferAgentTypeFromPath(logPath: string): AgentType | null {
   return null
 }
 
+/** Resolve a Claude child transcript to the top-level transcript it belongs to. */
+export function claudeParentLogPath(logPath: string): string | null {
+  const root = path.resolve(getClaudeConfigDir(), 'projects')
+  const parts = path.relative(root, path.resolve(logPath)).split(path.sep)
+  const subagents = parts.indexOf('subagents', 2)
+  if (parts[0] === '..' || subagents < 2 || subagents >= parts.length - 1) return null
+  return path.join(root, ...parts.slice(0, subagents)) + '.jsonl'
+}
+
 function scanDirForJsonl(root: string, maxDepth: number, fileName?: string): string[] {
   if (!root) return []
   if (!fs.existsSync(root)) return []

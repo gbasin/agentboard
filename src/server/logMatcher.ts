@@ -7,6 +7,7 @@ import { inferSourceFamily, normalizeAgentLogEntry } from '../shared/eventTaxono
 import type { AgentType, Session } from '../shared/types'
 import { agentFamily } from './agentDetection'
 import {
+  claudeParentLogPath,
   extractProjectPath,
   inferAgentTypeFromPath,
   isCodexSubagent,
@@ -401,6 +402,11 @@ const TOOL_NOTIFICATION_MARKERS = [
  */
 const CODEX_TOOL_WARNING_PATTERN = /^warning:\s+\w+\s+was\s+requested\s+via\s+exec_command/i
 
+// Claude's fork wrapper and the directive that follows both come from the parent agent.
+function isClaudeForkBoilerplate(text: string): boolean {
+  return /^<fork-boilerplate>/i.test(text)
+}
+
 export function isToolNotificationText(text: string): boolean {
   const trimmed = text.trim()
   if (!trimmed) return false
@@ -408,6 +414,7 @@ export function isToolNotificationText(text: string): boolean {
   // Claude reminders can carry IDs, including in cached, truncated previews.
   if (/<system-reminder(?=[\s>]|$)/i.test(trimmed)) return true
   const normalized = trimmed.toLowerCase()
+  if (isClaudeForkBoilerplate(trimmed)) return true
   if (normalized.startsWith('<task-notification>')) {
     return true
   }
@@ -660,7 +667,7 @@ function hasMessageInValidUserContextProgressive(
  * chat_history.jsonl is a transcript.
  */
 function isAuxiliaryLogFile(logPath: string): boolean {
-  if (isAntigravityAuxiliaryFile(logPath)) return true
+  if (isAntigravityAuxiliaryFile(logPath) || claudeParentLogPath(logPath)) return true
   if (path.basename(logPath) === 'chat_history.jsonl') return false
   const normalized = logPath.replace(/\\/g, '/')
   if (normalized.includes('/.grok/')) return true
@@ -1440,7 +1447,7 @@ export function extractRecentUserMessagesFromTmux(
     if (isAskUserQuestionOption(rawLines, i)) continue
     if (line.includes('↵')) continue
     const message = extractUserFromPrompt(line)
-    if (!message) continue
+    if (!message || isClaudeForkBoilerplate(message)) continue
     if (!messages.includes(message)) {
       messages.push(message)
     }

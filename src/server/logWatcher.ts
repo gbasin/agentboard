@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { isAntigravityAuxiliaryFile } from './antigravityLogs'
+import { claudeParentLogPath } from './logDiscovery'
 import { logger } from './logger'
 
 interface LogWatcherOptions {
@@ -101,7 +102,7 @@ export class LogWatcher {
   }
 
   private handleEvent(filePath: string): void {
-    if (!filePath.endsWith('.jsonl') || isAntigravityAuxiliaryFile(filePath)) return
+    if (!filePath.endsWith('.jsonl') || isAntigravityAuxiliaryFile(filePath) || claudeParentLogPath(filePath)) return
 
     this.pending.add(filePath)
     const now = Date.now()

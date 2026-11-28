@@ -24,8 +24,10 @@ for (const agent of ['claude', 'codex'] as const) {
     expect(created.status, created.stderr).toBe(0)
     const windowId = created.stdout.trim()
     const timestamp = () => new Date().toISOString()
+    const claudeEntry = (content: string | object[]) =>
+      ({ type: 'user', sessionId, cwd, timestamp: timestamp(), message: { role: 'user', content } })
     const entry = (text: string, event = false) => agent === 'claude'
-      ? { type: 'user', sessionId, cwd, timestamp: timestamp(), message: { role: 'user', content: text } }
+      ? claudeEntry(text)
       : event
         ? { type: 'event_msg', timestamp: timestamp(), payload: { type: 'user_message', message: text } }
         : { type: 'response_item', timestamp: timestamp(), payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } }
@@ -79,6 +81,32 @@ for (const agent of ['claude', 'codex'] as const) {
       await testInfo.attach(`${agent} reminder mobile`, { path: reminderMobile, contentType: 'image/png' })
       await page.setViewportSize({ width: 1280, height: 720 })
       await page.reload()
+
+      if (agent === 'claude') {
+        const forkTask = 'Check the sidebar preview in the forked session'
+        // Claude places the fork instructions and task in a single text block.
+        const fork = claudeEntry([
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_fork_preview',
+            content: [{ type: 'text', text: 'Fork started — that fork is you.' }],
+          },
+          {
+            type: 'text',
+            text: `<fork-boilerplate>\nYou are a worker fork.\n</fork-boilerplate>\n\n${forkTask}`,
+          },
+        ])
+        const beforeFork = (await pollSession()).lastActivity
+        appendFileSync(logPath, JSON.stringify({ ...fork, isSidechain: true }) + '\n')
+        await expect.poll(async () => (await pollSession())?.lastActivity, { timeout: 20_000 }).not.toBe(beforeFork)
+        expect((await pollSession()).lastUserMessage).toBe(mixed)
+        await expect(card.getByText(mixed, { exact: true })).toBeVisible()
+        await expect(card).not.toContainText('fork-boilerplate')
+        await expect(card).not.toContainText(forkTask)
+        const forkDesktop = testInfo.outputPath('claude-fork-desktop.png')
+        await page.screenshot({ path: forkDesktop, animations: 'disabled' })
+        await testInfo.attach('Claude fork preview', { path: forkDesktop, contentType: 'image/png' })
+      }
 
       const answer = `Use option B for ${agent}`
       append(`<send_user_message_question_reply>\n[{"answer":"${answer}"}]\n</send_user_message_question_reply>`)

@@ -2,6 +2,7 @@ import { isAntigravityAuxiliaryFile } from './antigravityLogs'
 import { performance } from 'node:perf_hooks'
 import type { AgentType } from '../shared/types'
 import {
+  claudeParentLogPath,
   extractProjectPath,
   extractSessionId,
   extractCodexSubagentLink,
@@ -197,7 +198,7 @@ export function collectLogEntriesForPaths(
   const entries: LogEntrySnapshot[] = []
 
   for (const logPath of new Set(logPaths)) {
-    if (isAntigravityAuxiliaryFile(logPath)) continue
+    if (isAntigravityAuxiliaryFile(logPath) || claudeParentLogPath(logPath)) continue
     const times = getLogTimes(logPath)
     if (!times) continue
     entries.push(
