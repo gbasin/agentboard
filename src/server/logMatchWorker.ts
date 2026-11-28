@@ -5,6 +5,7 @@ import { statSync, accessSync, constants } from 'node:fs'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import {
+  claudeParentLogPath,
   getLogSearchDirs,
   getLogTimes,
   inferAgentTypeFromPath,
@@ -312,7 +313,7 @@ function buildOrphanEntries(
 
   for (const record of candidates) {
     const logPath = record.logFilePath
-    if (!logPath || isAntigravityAuxiliaryFile(logPath)) continue
+    if (!logPath || isAntigravityAuxiliaryFile(logPath) || claudeParentLogPath(logPath)) continue
 
     const agentType = record.agentType
     if (agentType === 'codex' && isCodexSubagent(logPath)) {
@@ -389,7 +390,7 @@ function buildLastMessageEntries(
 
   for (const record of candidates) {
     const logPath = record.logFilePath
-    if (!logPath || existingLogPaths.has(logPath) || isAntigravityAuxiliaryFile(logPath)) continue
+    if (!logPath || existingLogPaths.has(logPath) || isAntigravityAuxiliaryFile(logPath) || claudeParentLogPath(logPath)) continue
 
     const resolvedAgentType =
       record.agentType ?? inferAgentTypeFromPath(logPath) ?? null
