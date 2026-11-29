@@ -70,7 +70,7 @@ describe('TerminalControls', () => {
     )).toBe(true)
   })
 
-  test('the Enter key uses the same neutral colors as the other command keys', () => {
+  test('the Enter key uses a light blue background and a dark blue icon', () => {
     const renderer = TestRenderer.create(
       <TerminalControls
         onSendKey={() => {}}
@@ -86,10 +86,8 @@ describe('TerminalControls', () => {
       return String(button?.props.className).split(/\s+/).filter(Boolean)
     }
     const enter = classesOf('Enter')
-    expect(enter).toEqual(expect.arrayContaining(['bg-surface', 'border-border', 'text-secondary']))
-    expect(enter).not.toContain('bg-accent/20')
-    expect(enter).not.toContain('border-accent/40')
-    expect(enter).not.toContain('text-accent')
+    expect(enter).toEqual(expect.arrayContaining(['bg-blue-200', 'border-blue-300', 'text-blue-900']))
+    expect(enter).not.toContain('bg-surface')
     expect(classesOf('Delete word')).toEqual(
       expect.arrayContaining(['bg-surface', 'border-border', 'text-secondary', 'border'])
     )
