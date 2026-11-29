@@ -70,7 +70,22 @@ test(`touch quick keys send correct bytes (${compact ? 'compact' : 'comfortable'
     const box = await tab.boundingBox()
     expect(box?.width).toBe(compact ? 40 : 48)
     expect(box?.height).toBe(compact ? 40 : 48)
+    const row = page.locator('.terminal-quick-key-row')
+    const leftHint = page.locator('.terminal-quick-key-hint-left')
+    const rightHint = page.locator('.terminal-quick-key-hint-right')
+    await expect(leftHint).toBeHidden()
+    await expect(rightHint).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('mobile-key-deck.png') })
+
+    await row.evaluate(element => { element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2 })
+    await expect(leftHint).toBeVisible()
+    await expect(rightHint).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('mobile-key-deck-scrolled.png') })
+
+    await row.evaluate(element => { element.scrollLeft = element.scrollWidth })
+    await expect(leftHint).toBeVisible()
+    await expect(rightHint).toBeHidden()
+    await row.evaluate(element => { element.scrollLeft = 0 })
 
     const input = page.locator('.xterm-helper-textarea')
     // Tap the terminal to open input. Dismissal belongs to the native keyboard.
@@ -151,7 +166,6 @@ test(`touch quick keys send correct bytes (${compact ? 'compact' : 'comfortable'
 
     // Exercise an actual browser pan, including intermediate touch moves.
     await expect(input).toBeFocused()
-    const row = page.locator('.terminal-quick-key-row')
     const scrollStart = compact ? 0 : 80
     await row.evaluate((element, offset) => { element.scrollLeft = offset }, scrollStart)
     const bounds = (await tab.boundingBox())!
@@ -243,8 +257,14 @@ for (const [browserName, device] of [['chromium', 'iPhone 13'], ['webkit', 'iPho
           expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(width)
           await expect(page.getByRole('button', { name: 'Enter', exact: true })).toBeVisible()
         }
+        if (device === 'iPhone 13') {
+          expect(await row.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0)
+          await expect(page.locator('.terminal-quick-key-hint-left')).toBeHidden()
+          await expect(page.locator('.terminal-quick-key-hint-right')).toBeHidden()
+        }
         await page.setViewportSize({ width: 390, height: 844 })
         await row.evaluate(el => { el.scrollLeft = 0 })
+        await expect(page.locator('.terminal-quick-key-hint-right')).toBeVisible()
         await page.screenshot({ path: testInfo.outputPath('pwa-keyboard-controls.png') })
       } finally {
         tmux(['kill-window', '-t', target])

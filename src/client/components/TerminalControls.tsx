@@ -12,6 +12,7 @@ import { ClipboardIcon, CornerDownLeftIcon, DeleteIcon, TextInputIcon } from './
 import { ICON_SIZE, KEY_ICON_STROKE } from './controlStyles'
 import ArrowKeys from './ArrowKeys'
 import NumPad from './NumPad'
+import QuickKeyRow from './QuickKeyRow'
 import { isIOSDevice } from '../utils/device'
 import PasteStatus from './PasteStatus'
 import { useBrowserPaste } from '../hooks/useBrowserPaste'
@@ -313,7 +314,7 @@ export default function TerminalControls({
       )}
       {snapshotActions && <SnapshotDeckActions {...snapshotActions} />}
       {/* Key row */}
-      {!snapshotActions && <div className="terminal-quick-key-row grid grid-flow-col auto-cols-[48px] items-center gap-[4px] overflow-x-auto scrollbar-none"
+      {!snapshotActions && <QuickKeyRow
         onTouchStartCapture={(event) => {
           const touch = event.touches[0]
           touchStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null
@@ -417,7 +418,7 @@ export default function TerminalControls({
         >
           ctrl
         </button>
-      </div>}
+      </QuickKeyRow>}
 
       <PasteStatus {...browserPaste} allowFiles={fileUploadsAllowed} />
     </div>
