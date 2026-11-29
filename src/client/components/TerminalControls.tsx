@@ -1,8 +1,7 @@
 /**
  * TerminalControls - On-screen control strip for mobile terminal interaction
- * Quick keys ordered most-used first (left): enter, esc, arrows, paste, delete
- * word, numbers, tab, shift, ctrl. The row scrolls horizontally
- * on narrow phones, so the rightmost keys are the ones that can afford a swipe.
+ * Return sits near the center of the visible quick-key row on phones.
+ * The row scrolls horizontally on narrow phones and keeps less-used keys on the right.
  * Top row shows session switcher buttons to quickly jump between sessions
  */
 
@@ -13,6 +12,7 @@ import { ClipboardIcon, CornerDownLeftIcon, DeleteIcon, TextInputIcon } from './
 import { ICON_SIZE, KEY_ICON_STROKE } from './controlStyles'
 import ArrowKeys from './ArrowKeys'
 import NumPad from './NumPad'
+import QuickKeyRow from './QuickKeyRow'
 import { isIOSDevice } from '../utils/device'
 import PasteStatus from './PasteStatus'
 import { useBrowserPaste } from '../hooks/useBrowserPaste'
@@ -60,20 +60,24 @@ interface ControlKey {
   ariaLabel?: string
 }
 
-// Key strip glyphs: library icons at the key size (18px on 44px keys).
+// Key strip glyphs: library icons at the key size (18px on 48px keys).
 const BackspaceIcon = <DeleteIcon width={ICON_SIZE.key} height={ICON_SIZE.key} strokeWidth={KEY_ICON_STROKE} />
 const PasteIcon = <ClipboardIcon width={ICON_SIZE.key} height={ICON_SIZE.key} strokeWidth={KEY_ICON_STROKE} />
 const SelectTextIcon = <TextInputIcon width={ICON_SIZE.key} height={ICON_SIZE.key} strokeWidth={KEY_ICON_STROKE} />
 
 // Color classes of a key without its own `className`. A key's className
 // replaces these rather than being appended: both sets are single-class
-// utilities of equal specificity, so whichever Tailwind emits later would
-// win (bg-surface beats bg-accent/20), and Enter would lose its tint.
+// utilities of equal specificity, so whichever Tailwind emits later would win.
 const CONTROL_KEY_DEFAULT_CLASS = 'bg-surface border-border text-secondary'
 
 // Plain send-a-sequence keys. Their on-screen order lives in the JSX below,
 // interleaved with the stateful ctrl/paste/numpad/arrow buttons.
-const KEY_ENTER: ControlKey = { label: <CornerDownLeftIcon width={ICON_SIZE.key} height={ICON_SIZE.key} strokeWidth={KEY_ICON_STROKE} />, key: '\r', ariaLabel: 'Enter' }
+const KEY_ENTER: ControlKey = {
+  label: <CornerDownLeftIcon width={ICON_SIZE.key} height={ICON_SIZE.key} strokeWidth={KEY_ICON_STROKE} />,
+  key: '\r',
+  ariaLabel: 'Enter',
+  className: 'bg-blue-200 border-blue-300 text-blue-900 active:!bg-blue-300',
+}
 const KEY_ESC: ControlKey = { label: 'esc', key: '\x1b' }
 const KEY_DELETE_WORD: ControlKey = { label: BackspaceIcon, key: '\x17', ariaLabel: 'Delete word' } // Ctrl+W: delete word backward
 const KEY_TAB: ControlKey = { label: 'tab', key: '\t' }
@@ -250,7 +254,7 @@ export default function TerminalControls({
       className={`
         terminal-key
         flex items-center justify-center
-        size-[44px] p-0
+        size-[48px] p-0
         text-sm font-medium
         border rounded-md
         active:bg-hover active:scale-95
@@ -310,7 +314,7 @@ export default function TerminalControls({
       )}
       {snapshotActions && <SnapshotDeckActions {...snapshotActions} />}
       {/* Key row */}
-      {!snapshotActions && <div className="terminal-quick-key-row grid grid-flow-col auto-cols-[44px] items-center gap-[4px] overflow-x-auto scrollbar-none"
+      {!snapshotActions && <QuickKeyRow
         onTouchStartCapture={(event) => {
           const touch = event.touches[0]
           touchStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null
@@ -322,7 +326,6 @@ export default function TerminalControls({
         }}
         onTouchCancel={() => { touchStartRef.current = null }}
       >
-        {renderControlKey(KEY_ENTER)}
         {renderControlKey(KEY_ESC)}
         {/* Arrow keys: tap to open a cluster above the deck */}
         <ArrowKeys
@@ -339,7 +342,7 @@ export default function TerminalControls({
           className={`
             terminal-key
             flex items-center justify-center
-            size-[44px] p-0
+            size-[48px] p-0
             text-sm font-medium
             bg-surface border border-border rounded-md
             active:bg-hover active:scale-95
@@ -355,11 +358,13 @@ export default function TerminalControls({
         >
           {PasteIcon}
         </button>
+        {renderControlKey(KEY_DELETE_WORD)}
+        {renderControlKey(KEY_ENTER)}
         {onSelectText && (
           <button
             type="button"
             aria-label="Select text"
-            className="terminal-key flex items-center justify-center size-[44px] p-0 border rounded-md active:bg-hover active:scale-95 transition-transform duration-75 select-none touch-manipulation bg-surface border-border text-secondary"
+            className="terminal-key flex items-center justify-center size-[48px] p-0 border rounded-md active:bg-hover active:scale-95 transition-transform duration-75 select-none touch-manipulation bg-surface border-border text-secondary"
             onMouseDown={(e) => e.preventDefault()}
             onTouchEnd={handleTouchAction(onSelectText, false)}
             onClick={handleClickAction(onSelectText, false)}
@@ -367,7 +372,6 @@ export default function TerminalControls({
             {SelectTextIcon}
           </button>
         )}
-        {renderControlKey(KEY_DELETE_WORD)}
         {/* NumPad for number input */}
         <NumPad
           onSendKey={handleSendKeyWithCtrl}
@@ -380,7 +384,7 @@ export default function TerminalControls({
           type="button"
           aria-label="Shift"
           aria-pressed={shiftActive}
-          className={`terminal-key flex items-center justify-center size-[44px] p-0 text-sm font-medium rounded-md active:scale-95 transition-transform duration-75 select-none touch-manipulation
+          className={`terminal-key flex items-center justify-center size-[48px] p-0 text-sm font-medium rounded-md active:scale-95 transition-transform duration-75 select-none touch-manipulation
             ${shiftActive ? 'bg-accent/20 text-accent border border-accent/40' : 'bg-surface border border-border text-secondary'}
             ${disabled ? 'opacity-50' : ''}`}
           onMouseDown={(e) => e.preventDefault()}
@@ -396,7 +400,7 @@ export default function TerminalControls({
           className={`
             terminal-key
             flex items-center justify-center
-            size-[44px] p-0
+            size-[48px] p-0
             text-sm font-medium
             rounded-md
             active:scale-95
@@ -414,7 +418,7 @@ export default function TerminalControls({
         >
           ctrl
         </button>
-      </div>}
+      </QuickKeyRow>}
 
       <PasteStatus {...browserPaste} allowFiles={fileUploadsAllowed} />
     </div>

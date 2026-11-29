@@ -16,7 +16,7 @@ export const ICON_SIZE = {
   default: 14,
   /** Primary actions (new session) and the mobile header's 44px buttons. */
   primary: 16,
-  /** Mobile key strip keys (44px). */
+  /** Mobile key strip keys (48px). */
   key: 18,
 } as const
 
