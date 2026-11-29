@@ -112,9 +112,8 @@ test('arrow cluster: tap sends, hold repeats, deck never reflows', async ({ page
     await expect(page.locator('.xterm')).toBeVisible()
     await sleep(2000) // let the terminal attach settle
 
-    // Enter and the arrow trigger lead the scrollable deck, so they are
-    // on-screen at scrollLeft 0. Pin the deck there before taking coordinates
-    // for raw touches (which do not auto-scroll).
+    // Both controls fit in the initial viewport. Return to it before measuring
+    // coordinates for raw touches, which do not auto-scroll.
     await page.locator('.grid-flow-col').evaluate(element => { element.scrollLeft = 0 })
 
     const trigger = await center(page, 'Arrow keys')

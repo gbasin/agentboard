@@ -21,15 +21,16 @@ for (const width of [320, 390, 430]) {
     const height = () => terminal.evaluate(el => el.parentElement!.getBoundingClientRect().height)
     await expect(enter).toBeEnabled()
     const compactHeight = await height()
-    const assertSize = async (size: number) => {
-      for (const control of [menu, enter, page.getByRole('button', { name: 'Shift', exact: true })]) {
+    const shift = page.getByRole('button', { name: 'Shift', exact: true })
+    const assertSizes = async (headerSize: number, keySize: number) => {
+      for (const [control, size] of [[menu, headerSize], [enter, keySize], [shift, keySize]] as const) {
         await expect.poll(async () => {
           const box = (await control.boundingBox())!
           return [box.width, box.height]
         }).toEqual([size, size])
       }
     }
-    await assertSize(36)
+    await assertSizes(36, 40)
     await page.screenshot({ path: testInfo.outputPath(`compact-default-${width}.png`) })
     const openSettings = async () => {
       await page.getByLabel('More options', { exact: true }).tap()
@@ -43,14 +44,14 @@ for (const width of [320, 390, 430]) {
     await expect(toggle).toBeChecked()
     await toggle.tap()
     await expect(toggle).not.toBeChecked()
-    await assertSize(44)
+    await assertSizes(44, 48)
     await page.screenshot({ path: testInfo.outputPath(`setting-${width}.png`) })
     await page.keyboard.press('Escape')
     await expect.poll(height).toBe(compactHeight - 20)
     await page.screenshot({ path: testInfo.outputPath(`comfortable-${width}.png`) })
     await page.reload()
     await expect(enter).toBeEnabled()
-    await assertSize(44)
+    await assertSizes(44, 48)
     expect(harness.puts.some(put => 'compactMobileControls' in put)).toBe(false)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
 
@@ -71,7 +72,7 @@ for (const width of [320, 390, 430]) {
     await expect(toggle).not.toBeChecked()
     await toggle.tap()
     await page.keyboard.press('Escape')
-    await assertSize(36)
+    await assertSizes(36, 40)
     await expect.poll(height).toBe(compactHeight)
   })
 }
