@@ -1,8 +1,7 @@
 /**
  * TerminalControls - On-screen control strip for mobile terminal interaction
- * Quick keys ordered most-used first (left): enter, esc, arrows, paste, delete
- * word, numbers, tab, shift, ctrl. The row scrolls horizontally
- * on narrow phones, so the rightmost keys are the ones that can afford a swipe.
+ * Return sits near the center of the visible quick-key row on phones.
+ * The row scrolls horizontally on narrow phones and keeps less-used keys on the right.
  * Top row shows session switcher buttons to quickly jump between sessions
  */
 
@@ -60,7 +59,7 @@ interface ControlKey {
   ariaLabel?: string
 }
 
-// Key strip glyphs: library icons at the key size (18px on 44px keys).
+// Key strip glyphs: library icons at the key size (18px on 48px keys).
 const BackspaceIcon = <DeleteIcon width={ICON_SIZE.key} height={ICON_SIZE.key} strokeWidth={KEY_ICON_STROKE} />
 const PasteIcon = <ClipboardIcon width={ICON_SIZE.key} height={ICON_SIZE.key} strokeWidth={KEY_ICON_STROKE} />
 const SelectTextIcon = <TextInputIcon width={ICON_SIZE.key} height={ICON_SIZE.key} strokeWidth={KEY_ICON_STROKE} />
@@ -250,7 +249,7 @@ export default function TerminalControls({
       className={`
         terminal-key
         flex items-center justify-center
-        size-[44px] p-0
+        size-[48px] p-0
         text-sm font-medium
         border rounded-md
         active:bg-hover active:scale-95
@@ -310,7 +309,7 @@ export default function TerminalControls({
       )}
       {snapshotActions && <SnapshotDeckActions {...snapshotActions} />}
       {/* Key row */}
-      {!snapshotActions && <div className="terminal-quick-key-row grid grid-flow-col auto-cols-[44px] items-center gap-[4px] overflow-x-auto scrollbar-none"
+      {!snapshotActions && <div className="terminal-quick-key-row grid grid-flow-col auto-cols-[48px] items-center gap-[4px] overflow-x-auto scrollbar-none"
         onTouchStartCapture={(event) => {
           const touch = event.touches[0]
           touchStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null
@@ -322,7 +321,6 @@ export default function TerminalControls({
         }}
         onTouchCancel={() => { touchStartRef.current = null }}
       >
-        {renderControlKey(KEY_ENTER)}
         {renderControlKey(KEY_ESC)}
         {/* Arrow keys: tap to open a cluster above the deck */}
         <ArrowKeys
@@ -339,7 +337,7 @@ export default function TerminalControls({
           className={`
             terminal-key
             flex items-center justify-center
-            size-[44px] p-0
+            size-[48px] p-0
             text-sm font-medium
             bg-surface border border-border rounded-md
             active:bg-hover active:scale-95
@@ -355,11 +353,13 @@ export default function TerminalControls({
         >
           {PasteIcon}
         </button>
+        {renderControlKey(KEY_DELETE_WORD)}
+        {renderControlKey(KEY_ENTER)}
         {onSelectText && (
           <button
             type="button"
             aria-label="Select text"
-            className="terminal-key flex items-center justify-center size-[44px] p-0 border rounded-md active:bg-hover active:scale-95 transition-transform duration-75 select-none touch-manipulation bg-surface border-border text-secondary"
+            className="terminal-key flex items-center justify-center size-[48px] p-0 border rounded-md active:bg-hover active:scale-95 transition-transform duration-75 select-none touch-manipulation bg-surface border-border text-secondary"
             onMouseDown={(e) => e.preventDefault()}
             onTouchEnd={handleTouchAction(onSelectText, false)}
             onClick={handleClickAction(onSelectText, false)}
@@ -367,7 +367,6 @@ export default function TerminalControls({
             {SelectTextIcon}
           </button>
         )}
-        {renderControlKey(KEY_DELETE_WORD)}
         {/* NumPad for number input */}
         <NumPad
           onSendKey={handleSendKeyWithCtrl}
@@ -380,7 +379,7 @@ export default function TerminalControls({
           type="button"
           aria-label="Shift"
           aria-pressed={shiftActive}
-          className={`terminal-key flex items-center justify-center size-[44px] p-0 text-sm font-medium rounded-md active:scale-95 transition-transform duration-75 select-none touch-manipulation
+          className={`terminal-key flex items-center justify-center size-[48px] p-0 text-sm font-medium rounded-md active:scale-95 transition-transform duration-75 select-none touch-manipulation
             ${shiftActive ? 'bg-accent/20 text-accent border border-accent/40' : 'bg-surface border border-border text-secondary'}
             ${disabled ? 'opacity-50' : ''}`}
           onMouseDown={(e) => e.preventDefault()}
@@ -396,7 +395,7 @@ export default function TerminalControls({
           className={`
             terminal-key
             flex items-center justify-center
-            size-[44px] p-0
+            size-[48px] p-0
             text-sm font-medium
             rounded-md
             active:scale-95

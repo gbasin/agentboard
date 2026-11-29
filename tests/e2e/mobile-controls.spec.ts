@@ -68,8 +68,8 @@ test(`touch quick keys send correct bytes (${compact ? 'compact' : 'comfortable'
     await expect(tab).toBeVisible()
     await expect(page.getByRole('button', { name: 'Shift+Tab' })).toHaveCount(0)
     const box = await tab.boundingBox()
-    expect(box?.width).toBe(compact ? 36 : 44)
-    expect(box?.height).toBe(compact ? 36 : 44)
+    expect(box?.width).toBe(compact ? 40 : 48)
+    expect(box?.height).toBe(compact ? 40 : 48)
     await page.screenshot({ path: testInfo.outputPath('mobile-key-deck.png') })
 
     const input = page.locator('.xterm-helper-textarea')
@@ -87,6 +87,8 @@ test(`touch quick keys send correct bytes (${compact ? 'compact' : 'comfortable'
 
     await page.keyboard.down('Shift')
     await page.getByRole('button', { name: 'Arrow keys', exact: true }).tap()
+    await expect(page.getByRole('button', { name: 'Arrow up', exact: true })).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('mobile-arrow-keys.png') })
     await page.getByRole('button', { name: 'Arrow up', exact: true }).tap()
     await expect(input).toBeFocused()
     await page.keyboard.up('Shift')
@@ -149,7 +151,7 @@ test(`touch quick keys send correct bytes (${compact ? 'compact' : 'comfortable'
 
     // Exercise an actual browser pan, including intermediate touch moves.
     await expect(input).toBeFocused()
-    const row = page.locator('.terminal-controls > .grid')
+    const row = page.locator('.terminal-quick-key-row')
     const scrollStart = compact ? 0 : 80
     await row.evaluate((element, offset) => { element.scrollLeft = offset }, scrollStart)
     const bounds = (await tab.boundingBox())!
@@ -218,7 +220,7 @@ for (const [browserName, device] of [['chromium', 'iPhone 13'], ['webkit', 'iPho
         await page.getByRole('button', { name: 'Enter', exact: true }).tap()
         await waitForPaneText(target, 'INPUT_HEX:1b')
         await expect(input).not.toBeFocused()
-        const row = page.locator('.terminal-controls > .grid')
+        const row = page.locator('.terminal-quick-key-row')
         // Software keyboards shrink visualViewport without changing innerHeight.
         // Drive that event shape, rather than resizing the entire browser window.
         await page.evaluate(() => {
@@ -236,7 +238,7 @@ for (const [browserName, device] of [['chromium', 'iPhone 13'], ['webkit', 'iPho
         for (const width of (device === 'Pixel 7' ? [320, 390] : [320, 390, 844])) {
           await page.setViewportSize({ width, height: width === 844 ? 390 : 844 })
           const rowBox = (await row.boundingBox())!
-          expect(rowBox.height).toBe(44)
+          expect(rowBox.height).toBe(48)
           expect(rowBox.x).toBeGreaterThanOrEqual(0)
           expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(width)
           await expect(page.getByRole('button', { name: 'Enter', exact: true })).toBeVisible()

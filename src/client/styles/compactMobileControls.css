@@ -5,8 +5,7 @@
     min-height: 44px;
   }
 
-  [data-compact-mobile-controls="true"] .mobile-terminal-header .mobile-header-button,
-  [data-compact-mobile-controls="true"] .terminal-quick-key-row > .terminal-key {
+  [data-compact-mobile-controls="true"] .mobile-terminal-header .mobile-header-button {
     width: 36px;
     height: 36px;
   }
@@ -22,7 +21,12 @@
   }
 
   [data-compact-mobile-controls="true"] .terminal-quick-key-row {
-    grid-auto-columns: 36px;
+    grid-auto-columns: 40px;
     gap: 3px;
+  }
+
+  [data-compact-mobile-controls="true"] .terminal-quick-key-row > .terminal-key {
+    width: 40px;
+    height: 40px;
   }
 }

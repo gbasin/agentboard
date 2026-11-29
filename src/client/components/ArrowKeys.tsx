@@ -316,7 +316,7 @@ export default function ArrowKeys({
         className={`
           terminal-key
           flex items-center justify-center
-          size-[44px] p-0
+          size-[48px] p-0
           text-sm font-medium
           border rounded-md
           active:scale-95
@@ -354,7 +354,7 @@ export default function ArrowKeys({
             id={clusterId}
             role="group"
             aria-label="Arrow key cluster"
-            className="absolute z-50 select-none rounded-2xl bg-black/40 backdrop-blur-md border-2 border-white/20"
+            className="absolute z-50 select-none rounded-2xl bg-black border-2 border-white/40 opacity-50"
             style={{
               left: padLeft,
               bottom: `calc(100% + ${LIFT}px)`,
@@ -384,7 +384,7 @@ export default function ArrowKeys({
                     select-none transition-all duration-75
                     ${heldDirection === direction
                       ? 'bg-accent text-white scale-110'
-                      : 'bg-white/90 text-gray-800'}
+                      : 'bg-white text-gray-950'}
                   `}
                   style={{
                     gridArea: GRID_AREA[direction],
