@@ -79,14 +79,18 @@ The workflow keeps five workers and assigns whole shard/appearance batches as fo
 | Worker | First batch | Second batch | Third batch |
 |---|---|---|---|
 | 1 | terminal light | catalog dark | |
-| 2 | live light | live dark | settings dark |
+| 2 | live light | live dark | |
 | 3 | media light | terminal dark | |
-| 4 | lifecycle light | media dark | |
+| 4 | lifecycle light | media dark | settings dark |
 | 5 | catalog light | lifecycle dark | settings light |
 
 The assignment balances median XCTest seconds per batch. The simulator job timeout leaves room for a few retried UI tests above the balanced duration.
 
 `ci-workers.ts` filters these assignments for manual runs and drops empty workers. Each selected batch runs once. Whole-batch assignments preserve the existing test selections and fixture plans. Each invocation of `ci-e2e.sh` removes the app container, creates fresh fixture data, checks readiness, archives fixture logs, and records phase/resource diagnostics. The simulator remains booted between batches. Results upload after each batch. No test executes concurrently against the same fixture host.
+
+### Fixture CPU priority
+
+The 3-CPU hosted runner's load average reaches 250–700 for about the first 25 minutes of uptime. `ci-priority.sh` raises the scheduling priority of `ci-e2e.sh` before it starts tmux, the backend and the fixtures, so they inherit it. It restores the default priority before it installs the app and runs `xcodebuild`: a raised test runner competes with the Simulator's SpringBoard, which then denies the test runner's launch. It also turns off Simulator logging and runs the host's `diagnosticd` as a background task. With these steps, the backend event loop records at most one stall longer than one second per batch; without them it recorded up to 74, the longest 61 seconds. Pull request #604 holds the measurements. Each step is best effort, so a host without passwordless `sudo` keeps the default priorities.
 
 ### Cold Simulator startup readiness
 

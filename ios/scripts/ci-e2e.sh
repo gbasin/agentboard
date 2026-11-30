@@ -14,10 +14,13 @@ trap ci_diagnostics_stop EXIT
 if [ -z "${IOS_TEST_PRODUCTS_DIR:-}" ]; then ci_phase build ./ios/scripts/build-for-testing.sh; fi
 export IOS_TEST_PRODUCTS_DIR=${IOS_TEST_PRODUCTS_DIR:-ios/.build/Build/Products}
 source ios/scripts/ci-simulator.sh
+source ios/scripts/ci-priority.sh
+ci_raise_priority
 # Finish cold Simulator boot before fixture services compete for CPU and process slots.
 # The workflow starts the boot before dependency setup and passes IOS_SIMULATOR_UDID.
 udid=$(ci_phase simulator-start ci_start_simulator)
 ci_phase simulator-ready xcrun simctl bootstatus "$udid" -b
+ci_quiet_simulator "$udid"
 fixture_root=/tmp/ab-ios-parity
 fixture_archive="/tmp/ab-ios-fixture-logs/$mode-$shard-$$"
 mkdir "$fixture_root"
@@ -91,6 +94,8 @@ if needs media-activity-fixture; then
   }
   ci_phase media-ready wait_media
 fi
+# Fixtures keep the raised priority; xcodebuild and simctl run at the default.
+ci_restore_priority
 # Each batch gets fresh app preferences and Documents, even on a warm Simulator.
 ci_phase app-uninstall xcrun simctl uninstall "$udid" dev.agentboard.ios-spike 2>/dev/null || true
 ci_phase app-install xcrun simctl install "$udid" "$IOS_TEST_PRODUCTS_DIR/Debug-iphonesimulator/AgentboardSpike.app"
