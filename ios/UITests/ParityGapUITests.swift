@@ -212,20 +212,46 @@ final class ParityGapUITests: XCTestCase {
         capture("approval-restored")
     }
 
+    /// The session menu's popup is the only collection view on the terminal
+    /// screen. Wait for it before asserting what it omits: an absent item
+    /// proves nothing while the popup is still being presented. Tap the
+    /// anchor again only while no popup exists.
+    private func openSessionActions(in app: XCUIApplication) {
+        let popup = app.collectionViews.firstMatch
+        for _ in 0..<3 {
+            if popup.exists { return }
+            app.buttons["Session actions"].tap()
+            if popup.waitForExistence(timeout: 10) { return }
+        }
+        XCTFail("Session actions menu did not open\n" + app.debugDescription)
+    }
+    /// A tap outside the popup can reach the app and leave the menu open; the
+    /// anchor then stays hidden from accessibility. Wait for the popup to
+    /// close, and tap outside again only while it is still open.
+    private func dismissSessionActions(in app: XCUIApplication) {
+        let popup = app.collectionViews.firstMatch
+        for _ in 0..<3 {
+            if !popup.exists { return }
+            // At maximum text size the open native menu covers its toolbar anchor.
+            // Dismiss through the visible terminal area below the menu.
+            app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.75)).tap()
+            if popup.waitForNonExistence(timeout: 5) { return }
+        }
+        XCTFail("Session actions menu did not close\n" + app.debugDescription)
+    }
+
     func testRemoteManagementTracksServerCapabilityAndSessionOwnership() {
         let app = launch("remote")
         open("Alpha remote", in: app)
-        app.buttons["Session actions"].tap()
+        openSessionActions(in: app)
         XCTAssertFalse(app.buttons["Rename session"].exists)
         XCTAssertFalse(app.buttons["Duplicate session"].exists)
         XCTAssertFalse(app.buttons["End session"].exists)
         XCTAssertFalse(app.buttons["Hibernate session"].exists)
         capture("remote-control-disabled")
-        // At maximum text size the open native menu covers its toolbar anchor.
-        // Dismiss through the visible terminal area below the menu.
-        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.75)).tap()
+        dismissSessionActions(in: app)
         fixture("control", body: ["allowed": true])
-        app.buttons["Session actions"].tap()
+        openSessionActions(in: app)
         reveal(app.buttons["Duplicate session"], in: app)
         XCTAssertTrue(app.buttons["Duplicate session"].isHittable)
         reveal(app.buttons["Rename session"], in: app)
@@ -237,7 +263,7 @@ final class ParityGapUITests: XCTestCase {
         app.terminate(); app.launch()
         XCTAssertTrue(app.waitForBoardConnection(timeout: 10))
         open("External remote", in: app)
-        app.buttons["Session actions"].tap()
+        openSessionActions(in: app)
         XCTAssertFalse(app.buttons["Rename session"].exists)
         XCTAssertFalse(app.buttons["Duplicate session"].exists)
         XCTAssertFalse(app.buttons["End session"].exists)
