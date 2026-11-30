@@ -94,6 +94,8 @@ if needs media-activity-fixture; then
   }
   ci_phase media-ready wait_media
 fi
+# Fixtures keep the raised priority; xcodebuild and simctl run at the default.
+ci_restore_priority
 # Each batch gets fresh app preferences and Documents, even on a warm Simulator.
 ci_phase app-uninstall xcrun simctl uninstall "$udid" dev.agentboard.ios-spike 2>/dev/null || true
 ci_phase app-install xcrun simctl install "$udid" "$IOS_TEST_PRODUCTS_DIR/Debug-iphonesimulator/AgentboardSpike.app"
