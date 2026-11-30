@@ -1,5 +1,5 @@
 #!/bin/bash
-# CI only. Source from ci-e2e.sh. A 3-CPU hosted runner stays at load 250-700
+# CI only. Source from ci-e2e.sh. A 3-CPU hosted runner reaches load 250-700
 # while the Simulator runs, and the fixture backend then waits seconds for CPU.
 # Raise this shell's priority before it starts tmux, the backend and fixtures,
 # so every process it launches inherits the raised priority. Turn off
