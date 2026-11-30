@@ -1,6 +1,7 @@
 // History sessions lookback limits (in hours)
 import type { SyncedSettings } from './syncedSettings'
 import type { SessionActivity } from './activity'
+import type { PrInfo } from './prStatus'
 import type { MediaSummary } from './media'
 
 export const HISTORY_MAX_AGE_MIN_HOURS = 1
@@ -37,7 +38,7 @@ export interface SessionMedia {
 export type SessionStatus = 'working' | 'waiting' | 'permission' | 'unknown'
 
 export type SessionSource = 'managed' | 'external'
-export type AgentType = 'claude' | 'claude-rp' | 'codex' | 'pi' | 'devin' | 'grok' | 'omp'
+export type AgentType = 'claude' | 'claude-rp' | 'codex' | 'pi' | 'devin' | 'grok' | 'omp' | 'antigravity'
 export type ClipboardOfferSource = 'tmux-buffer' | 'osc52'
 export type SessionKillSource =
   | 'keyboard_shortcut'
@@ -131,6 +132,7 @@ export type ServerMessage = (
   | { type: 'terminal-lease'; token: string }
   | { type: 'terminal-overload' }
   | { type: 'library-changed' }
+  | { type: 'pr-status'; infos: PrInfo[] }
   | { type: 'sessions'; sessions: Session[] }
   | { type: 'session-update'; session: Session }
   | { type: 'session-created'; session: Session }
@@ -175,6 +177,8 @@ export type ServerMessage = (
       // hijack wheel/clicks into tmux copy-mode. Optional for back-compat.
       altScreen?: boolean
       appMouse?: boolean
+      // Null means the pane is outside this client’s viewport. Omitted for clients without geometry.
+      wheelBounds?: { firstCol: number; firstRow: number; lastCol: number; lastRow: number } | null
     }
   | { type: 'server-config'; remoteAllowControl: boolean; remoteAllowAttach: boolean; hostLabel: string; preferWindowName: boolean; clientLogLevel?: string; catalogVersion?: number }
   | { type: 'synced-settings'; settings: SyncedSettings }

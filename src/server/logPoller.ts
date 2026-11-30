@@ -2,7 +2,7 @@ import { logger } from './logger'
 import { config } from './config'
 import type { AgentSessionRecord, SessionDatabase } from './db'
 import type { PollSnapshot, SessionReader, SnapshotOptions } from './sessionReads'
-import { getLogSearchDirs, normalizeProjectPath } from './logDiscovery'
+import { claudeParentLogPath, getLogSearchDirs, normalizeProjectPath } from './logDiscovery'
 import { agentFamily } from './agentDetection'
 import { DEFAULT_SCROLLBACK_LINES, extractLastEntryTimestamp, isSameOrChildPath, isToolNotificationText } from './logMatcher'
 import { deriveDisplayName } from './agentSessions'
@@ -1037,14 +1037,17 @@ export class LogPoller {
             existingById.currentWindow &&
             this.isLastUserMessageLocked?.(existingById.currentWindow)
           )
+          const canonicalPath = existingById.logFilePath && claudeParentLogPath(existingById.logFilePath)
+          const repairedPath = canonicalPath === entry.logPath ? canonicalPath : null
           const updateById = applyLogEntryToExistingRecord(existingById, entry, {
             isLastUserMessageLocked: isLocked,
             logPath: entry.logPath,
           })
-          if (updateById) {
-            this.db.updateSession(sessionId, updateById)
-            if (updateById.lastUserMessage !== undefined || updateById.lastActivityAt !== undefined) {
-              this.onSessionUpdated?.({ ...existingById, ...updateById })
+          if (updateById || repairedPath) {
+            const update = { ...updateById, ...(repairedPath ? { logFilePath: repairedPath } : {}) }
+            this.db.updateSession(sessionId, update)
+            if (repairedPath || update.lastUserMessage !== undefined || update.lastActivityAt !== undefined) {
+              this.onSessionUpdated?.({ ...existingById, ...update })
             }
           }
 

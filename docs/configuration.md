@@ -99,6 +99,8 @@ Write each entry as a full origin: the scheme, the host, and the port if it is n
 
 Reasons to opt out: fullscreen rendering keeps the conversation in the alternate screen buffer instead of native terminal scrollback, so terminal-level search and copy workflows behave differently. Claude also captures mouse events unless you disable its mouse capture. Inside Claude Code, run `/tui default` to switch a session back to the classic renderer, or launch Claude with `CLAUDE_CODE_DISABLE_MOUSE=1` if you want fullscreen rendering but native mouse selection.
 
+The web app’s built-in Antigravity new-session preset enables its alternate screen with `agy --settings '{"altScreenMode":"always"}'`. To use terminal scrollback, save `agy --settings '{"altScreenMode":"never"}'` for Antigravity under **Settings → New sessions**, or enter it under **Custom** when starting a session.
+
 **`AGENTBOARD_TMUX_SET_CLIPBOARD`.** By default, Agentboard enables tmux's `set-clipboard on` when it attaches in `pty` mode. Copies made inside a session then land in a tmux paste buffer that Agentboard relays to the browser clipboard. This matters on iOS Safari, where the async OSC 52 path cannot satisfy the user-gesture rule. `set-clipboard` is a server-global tmux option, so this affects your whole tmux server and is not reverted on disconnect.
 
 **`AGENTBOARD_TMUX_SYNC`.** By default, Agentboard's tmux client advertises synchronized-update support (`tmux -T sync`, tmux 3.2 or later). tmux then wraps redraws in DEC 2026 frame markers, and the browser terminal paints each frame atomically instead of tearing during fast fullscreen repaints. The flag applies only to Agentboard's own client, in `pty` mode, and does not change tmux server options. Agentboard skips it when tmux is older than 3.2.
@@ -126,6 +128,7 @@ Agentboard finds each agent's transcripts in the agent's default location and re
 | Pi | `~/.pi/agent/sessions/` | `PI_HOME` | `pi --session {logFilePath}` | `PI_RESUME_CMD` |
 | oh-my-pi | `~/.omp/agent/sessions/` | `PI_CODING_AGENT_DIR`, `PI_CONFIG_DIR` | `omp --resume {logFilePath}` | `OMP_RESUME_CMD` |
 | Devin CLI | `~/.local/share/devin/cli/` | `DEVIN_CLI_DIR`, `XDG_DATA_HOME` | `devin --resume {sessionId}` | `DEVIN_RESUME_CMD` |
+| Google Antigravity CLI | `~/.gemini/antigravity-cli/brain/` | `AGENTBOARD_ANTIGRAVITY_HOME` (parent of `brain/`) | `agy --conversation {sessionId}` | `ANTIGRAVITY_RESUME_CMD` |
 | Grok CLI | `~/.grok/sessions/` | `GROK_HOME` | `grok --resume {sessionId}` | `GROK_RESUME_CMD` |
 
 The overrides do not all name the same level of the path:
@@ -152,6 +155,8 @@ Notes:
 
 ## Session matching
 
+Antigravity conversation IDs come from the transcript directory. Agentboard reads the CLI’s `cache/last_conversations.json` for the workspace when it still lists that conversation.
+
 Agentboard matches each agent transcript to the tmux window that runs it. The match drives the last prompt, pull requests, and media shown for a session.
 
 | Variable | Default | Effect |
@@ -167,7 +172,7 @@ Agentboard matches each agent transcript to the tmux window that runs it. The ma
 
 ### Ownership matching
 
-Ownership matching identifies the conversation in a tmux window from the agent process that runs there. It covers local Claude Code and Codex sessions. The other agents keep the matching that is described above.
+Ownership matching identifies the conversation in a tmux window from the agent process that runs there. It covers local Claude Code, Codex, and Antigravity sessions. The other agents keep the matching that is described above.
 
 It is on by default on macOS. To turn it off, set `AGENTBOARD_OWNERSHIP_MATCHING=false` and restart Agentboard. Sessions that are already matched stay matched. On Linux the variable has no effect, because ownership matching is not yet validated there. You do not need to change any agent configuration.
 
@@ -176,7 +181,7 @@ How it identifies a conversation:
 - **Claude Code.** It reads the session ID from Claude's local PID registry and checks the entry against the running process.
 - **Codex.** It finds the one Codex process in the pane, then the transcript that this process holds open for writing, together with the writer lock for that conversation.
 
-Both readers use internal file formats of the agents.
+Antigravity identifies its conversation by the writable `presence/<conversation-id>.lock` held by the pane’s `agy` process. Agentboard requires the same single lock in two observations.
 
 When ownership is confirmed:
 
@@ -188,9 +193,9 @@ When ownership is confirmed:
 
 When ownership is not confirmed, the existing match stays. This is the result for a Codex session that a shared daemon serves, for a pane with more than one candidate, for a registry format that Agentboard does not recognize, and for an inspection that fails.
 
-Ownership matching can bind only a conversation that is already in the Agentboard database. A Codex transcript that is not yet there is queued for discovery. A Claude transcript arrives through normal transcript discovery. A later ownership check then binds the conversation. Checks run at startup and every 30 seconds.
+Ownership matching can bind only a conversation that is already in the Agentboard database. A Codex or Antigravity transcript that is not yet there is queued for discovery. A Claude transcript arrives through normal transcript discovery. A later ownership check then binds the conversation. Checks run at startup and every 30 seconds.
 
-**Diagnostics.** `AGENTBOARD_OWNERSHIP_OBSERVER=true` turns on the observer: a read-only check of the same evidence for local Claude and Codex sessions, at startup and every 30 seconds. The observer also runs whenever ownership matching is on. To observe on macOS without ownership matching, set `AGENTBOARD_OWNERSHIP_MATCHING=false` as well. A changed result appears in the log as an `ownership_observation` event with the comparison `agree`, `unmatched`, `disagree`, or `unresolved`. Set `LOG_LEVEL=debug` to add the counts and the duration of each cycle.
+**Diagnostics.** `AGENTBOARD_OWNERSHIP_OBSERVER=true` turns on the observer: a read-only check of the same evidence for local Claude, Codex, and Antigravity sessions, at startup and every 30 seconds. The observer also runs whenever ownership matching is on. To observe on macOS without ownership matching, set `AGENTBOARD_OWNERSHIP_MATCHING=false` as well. A changed result appears in the log as an `ownership_observation` event with the comparison `agree`, `unmatched`, `disagree`, or `unresolved`. Set `LOG_LEVEL=debug` to add the counts and the duration of each cycle.
 
 To compare a running instance once from a source checkout, give the command the instance's tmux socket and API address:
 
@@ -211,6 +216,21 @@ Paste text or files directly into the terminal prompt. Desktop clipboard paste a
 The browser accepts files of any extension, up to 40 MiB (41,943,040 bytes) for each file. That limit is fixed. The browser sends PNG, JPEG, GIF, and WebP files to the image endpoint (`POST /api/paste-image`), which also applies `AGENTBOARD_PASTE_IMAGE_MAX_BYTES`. A value below 40 MiB lowers the limit for images. A value above 40 MiB has no effect in the browser, because the fixed limit applies first. The browser sends every other file to the general endpoint (`POST /api/paste-file`), which applies only the fixed limit. Files are stored temporarily on the Agentboard host. Uploads are unavailable for SSH sessions.
 
 The mobile dialog works the same over HTTP and HTTPS. Type or paste into the field, or attach files with **Choose files**, then tap **Submit**. Agentboard inserts the text and the file paths into the existing terminal prompt without pressing Enter. Automatic clipboard reads elsewhere depend on browser support and permission and require HTTPS or localhost.
+
+## Shared pull request status
+
+A standalone board uses its local GitHub CLI login to track pull requests discovered in session transcripts. To share one GitHub polling schedule across multiple boards, choose an always-on board as the authority. Browsers and native clients continue to connect to their own board.
+
+| Variable | Where to set it | Value |
+| --- | --- | --- |
+| `AGENTBOARD_PR_STATUS_TOKEN` | Authority and all its followers | The same secret, 32–256 URL-safe characters. Generate one with `openssl rand -hex 32`. |
+| `AGENTBOARD_PR_STATUS_AUTHORITY_URL` | Followers only | HTTPS origin of the authority, for example `https://board.example.ts.net`. Loopback HTTP is also supported at `127.0.0.1` or `[::1]`. |
+
+The first supported PR creation result or Claude PR-link record in a tracked transcript registers its repository. An authority checks repositories with tracked open or draft PRs every 30 seconds and the rest every two minutes, subject to request budgets and GitHub cooldowns.
+
+The authority uses its GitHub credentials for every registered repository. Share a token only with boards trusted to read those repositories. Each board serves its own discovered PRs to clients. Followers retain snapshots across restarts and show the last known state if the authority is unreachable. The last confirmation time appears in the PR detail.
+
+With `LOG_LEVEL=debug`, the authority logs `github_pr_request` for GitHub responses, including the operation, HTTP status, rate-limit bucket, remaining quota and reset time. A conditional poll returning HTTP 304 reuses the previous result.
 
 ## Remote hosts
 

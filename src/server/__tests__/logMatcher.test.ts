@@ -1418,6 +1418,22 @@ ${ESC}[48;2;52;53;65m second message ${ESC}[49m Response 2
     expect(userMessages).not.toContain('commit these changes')
   })
 
+  test('Claude: skips fork boilerplate in submitted pane prompts', () => {
+    const scrollback = [
+      '❯ Review the proposed change',
+      '⏺ I will review it.',
+      '❯ <fork-boilerplate>',
+      '  You are a worker.',
+      '  </fork-boilerplate>',
+      '  Your directive: Review the tests.',
+      '⏺ I will inspect the tests.',
+    ].join('\n')
+
+    expect(extractRecentUserMessagesFromTmux(scrollback, 1, 'claude')).toEqual([
+      'Review the proposed change',
+    ])
+  })
+
   test('Claude: skips AskUserQuestion option lines with ❯ selector', () => {
     const scrollback = `❯ before implementing the feature, let me ask some questions
 
@@ -2109,6 +2125,10 @@ describe('isToolNotificationText', () => {
       expect(isToolNotificationText('<task-notification>Task completed</task-notification>')).toBe(true)
     })
 
+    test('filters cached Claude fork boilerplate without a closing tag', () => {
+      expect(isToolNotificationText('<fork-boilerplate>\nYou are a worker…')).toBe(true)
+    })
+
     test('filters messages with task-id', () => {
       expect(isToolNotificationText('Task <task-id>abc123</task-id> is running')).toBe(true)
     })
@@ -2121,6 +2141,10 @@ describe('isToolNotificationText', () => {
   describe('should NOT filter (return false)', () => {
     test('allows normal user messages', () => {
       expect(isToolNotificationText('Please fix the bug in the login form')).toBe(false)
+    })
+
+    test('allows user messages discussing the Claude fork tag', () => {
+      expect(isToolNotificationText('What does <fork-boilerplate> mean?')).toBe(false)
     })
 
     test('allows messages mentioning warnings in conversation', () => {
@@ -2419,6 +2443,28 @@ describe('jumbo last-message extraction', () => {
         maxByteLimit: 8 * 1024,
       })
     ).toBe(truncated)
+  })
+
+  test('skips a Claude fork directive and its truncated last-prompt mirror', async () => {
+    const logPath = path.join(tmpDir, 'fork.jsonl')
+    const records = [
+      { type: 'last-prompt', lastPrompt: 'Review the proposed change' },
+      {
+        type: 'user',
+        isSidechain: true,
+        message: {
+          role: 'user',
+          content: [{
+            type: 'text',
+            text: '<fork-boilerplate>\nYou are a worker.\n</fork-boilerplate>\n\nYour directive: Review the tests.',
+          }],
+        },
+      },
+      { type: 'last-prompt', lastPrompt: '<fork-boilerplate>\nYou are a worker…' },
+    ]
+
+    await fs.writeFile(logPath, records.map(record => JSON.stringify(record)).join('\n'))
+    expect(extractLastUserMessageFromLog(logPath, workerReadOptions)).toBe('Review the proposed change')
   })
 
   test('prefers the real user entry over a last-prompt mirror', async () => {

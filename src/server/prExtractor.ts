@@ -8,6 +8,7 @@
 // reads bytes appended since the previous scan.
 
 import fs from 'node:fs'
+import { backgroundCreateTask, backgroundCreateUrls } from './antigravityBackgroundPr'
 import { restPrCompletionUrls } from './restPrCompletion'
 import type { SessionPullRequest } from '../shared/types'
 import { logger } from './logger'
@@ -16,7 +17,7 @@ import {
   CREATE_BYTES,
   PR_LINK_BYTES,
   hasCreateCandidate,
-  hasRestCandidate,
+  hasAdditionalCandidate,
   hasPrLinkCandidate,
   seamHasCreate,
   seamHasPrLink,
@@ -84,6 +85,8 @@ interface ScanState {
   partialHasLink: boolean
   // Tool-call ids awaiting their result (id -> expiry in lines).
   pending: PendingCreate[]
+  antigravityResultStep: number | null
+  backgroundCreates: Set<string>
   connectorPending: Map<string, number>
   // Fallback lookahead (lines) for create commands that had no ids.
   windowRemaining: number
@@ -110,7 +113,9 @@ function newScanState(): ScanState {
     partialHasCreate: false,
     partialHasLink: false,
     pending: [],
+    backgroundCreates: new Set(),
     connectorPending: new Map(),
+    antigravityResultStep: null,
     windowRemaining: 0,
     seenUrls: new Set(),
     prs: [],
@@ -362,7 +367,7 @@ function invokesGhPrCreate(cmd: string, matcher: GhMatcher = prCreateMatcher): b
   while (i < n) {
     const c = cmd[i]
     if (c === '\\') {
-      word += cmd.slice(i, i + 2)
+      if (cmd[i + 1] !== '\n') word += cmd.slice(i, i + 2)
       i += 2
       continue
     }
@@ -649,7 +654,49 @@ function collectUrls(state: ScanState, line: string): void {
   }
 }
 
+// A single run_command produces the adjacent RUN_COMMAND or GENERIC completion.
+function processAntigravityCreate(state: ScanState, line: string): void {
+  const expected = state.antigravityResultStep
+  state.antigravityResultStep = null
+  try {
+    const step = JSON.parse(line)
+    if (!step || typeof step !== 'object') return
+    const task = backgroundCreateTask(step, invokesGhPrCreate)
+    if (task) {
+      if (state.backgroundCreates.size >= MAX_PENDING_IDS) {
+        const oldest = state.backgroundCreates.values().next().value
+        if (oldest) state.backgroundCreates.delete(oldest)
+      }
+      state.backgroundCreates.add(detach(task))
+    }
+    for (const url of backgroundCreateUrls(step, state.backgroundCreates)) collectUrls(state, url)
+    if (step?.source !== 'MODEL' || !Number.isInteger(step.step_index) || step.status !== 'DONE') return
+    if (expected === step.step_index && typeof step.content === 'string') {
+      if (step.type === 'RUN_COMMAND') collectUrls(state, step.content)
+      if (step.type === 'GENERIC') {
+        const output = /(?:^|\n)Command exited with code 0\.\r?\n\s*Command output:\r?\n([\s\S]*)/.exec(step.content)
+        if (output) collectUrls(state, output[1])
+      }
+      return
+    }
+    if (!Array.isArray(step.tool_calls) || step.tool_calls.length !== 1) return
+    const call = step.tool_calls[0]
+    if (call?.name !== 'run_command') return
+    const command = commandTextFromArgs(call.args?.CommandLine ?? call.arguments)
+    if (command === null || !invokesGhPrCreate(command)) return
+    if (step.type === 'PLANNER_RESPONSE') state.antigravityResultStep = step.step_index + 1
+    if (step.type === 'RUN_COMMAND' && typeof step.content === 'string') collectUrls(state, step.content)
+  } catch { /* Ignore incomplete trajectory steps. */ }
+}
+
 function processLine(state: ScanState, line: string): void {
+  if (
+    state.antigravityResultStep !== null ||
+    (state.backgroundCreates.size > 0 && line.includes('finished with result:')) ||
+    (line.includes('"step_index"') && (line.includes('Tool is running as a background task') || GH_PR_CREATE_LINE_RE.test(line)))
+  ) {
+    processAntigravityCreate(state, line)
+  }
   if (line.includes('"CommandExecution"') && line.includes('pulls')) {
     try {
       for (const url of restPrCompletionUrls(JSON.parse(line), invokesGhPrCreate)) collectUrls(state, url)
@@ -762,13 +809,14 @@ function consumeChunk(state: ScanState, bytes: Buffer): void {
   const seamCreate = seamHasCreate(state.partial, bytes)
   const seamLink = seamHasPrLink(state.partial, bytes)
   if (lastNewline === -1) {
-    state.partialHasCreate ||= seamCreate || bytes.includes(CREATE_BYTES) || hasRestCandidate(bytes)
+    state.partialHasCreate ||= seamCreate || bytes.includes(CREATE_BYTES) || hasAdditionalCandidate(bytes)
     state.partialHasLink ||= seamLink || bytes.includes(PR_LINK_BYTES)
     // Copy: `bytes` views the shared read buffer.
     state.partial.push(Buffer.from(bytes))
     return
   }
   if (
+    state.antigravityResultStep !== null ||
     state.pending.length > 0 ||
     state.connectorPending.size > 0 ||
     state.windowRemaining > 0 ||
@@ -786,7 +834,7 @@ function consumeChunk(state: ScanState, bytes: Buffer): void {
   }
   const tail = bytes.subarray(lastNewline + 1)
   state.partial = tail.length > 0 ? [Buffer.from(tail)] : []
-  state.partialHasCreate = tail.includes(CREATE_BYTES) || hasRestCandidate(tail)
+  state.partialHasCreate = tail.includes(CREATE_BYTES) || hasAdditionalCandidate(tail)
   state.partialHasLink = tail.includes(PR_LINK_BYTES)
 }
 

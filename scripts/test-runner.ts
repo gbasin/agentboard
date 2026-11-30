@@ -59,6 +59,7 @@ async function main() {
     NODE_ENV: process.env.NODE_ENV === 'production' ? 'test' : (process.env.NODE_ENV || 'test'),
     CLAUDE_CONFIG_DIR: claudeDir,
     CODEX_HOME: codexDir,
+    AGENTBOARD_ANTIGRAVITY_HOME: path.join(tempRoot, 'antigravity-cli'),
     LOG_FILE: tempLogFile,
     AGENTBOARD_DB_PATH: tempDbPath,
     // Test servers get their own data dir so the single-instance lock
@@ -97,6 +98,8 @@ async function main() {
     // overlapping with any other test that captures globals at module load.
     const ISOLATED_FILES = new Set([
       'sessionMetadataViews.test.ts',
+      // Activity scan tests spy on Date.now and file I/O.
+      'sessionActivity.test.ts',
       'terminalLeases.test.ts',
       'persistenceOwnership.test.ts',
       'persistenceRoutes.test.ts',
@@ -159,6 +162,8 @@ async function main() {
       // module stub leaks into every later importer in the same process
       // (prChips.test.tsx once saw XCloseIcon lose forwarded props).
       'agentIcon.test.tsx',
+      // PR chip tests replace react-dom, fetch and browser globals across reconnects.
+      'prChips.test.tsx',
       // Folder picker fixtures replace fetch/window and schedule focus restoration.
       'DirectoryBrowser.test.tsx',
       'app.test.tsx',

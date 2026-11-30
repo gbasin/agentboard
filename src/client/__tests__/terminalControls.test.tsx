@@ -40,7 +40,7 @@ function findPasteButton(renderer: TestRenderer.ReactTestRenderer) {
 }
 
 describe('TerminalControls', () => {
-  test('renders the mobile key deck as one scrollable row of 44px targets', () => {
+  test('renders the mobile key deck as one scrollable row of 48px targets', () => {
     const renderer = TestRenderer.create(
       <TerminalControls
         onSendKey={() => {}}
@@ -54,22 +54,23 @@ describe('TerminalControls', () => {
       String(element.props.className ?? '').includes('grid-flow-col')
     )
     expect(keyDeck).toBeDefined()
-    expect(String(keyDeck?.props.className)).toContain('auto-cols-[44px]')
+    expect(String(keyDeck?.props.className)).toContain('auto-cols-[48px]')
     expect(String(keyDeck?.props.className)).toContain('overflow-x-auto')
 
     const keyButtons = renderer.root.findAllByType('button').filter((button) =>
       String(button.props.className ?? '').includes('terminal-key')
     )
     expect(keyButtons).toHaveLength(9)
+    expect(keyButtons[4]?.props['aria-label']).toBe('Enter')
     expect(renderer.root.findAllByProps({ 'aria-label': 'Show keyboard' })).toHaveLength(0)
     expect(renderer.root.findAllByProps({ 'aria-label': 'Dismiss keyboard' })).toHaveLength(0)
     expect(keyButtons.some(button => button.props['aria-label'] === 'Shift+Tab')).toBe(false)
     expect(keyButtons.every((button) =>
-      String(button.props.className).includes('size-[44px]')
+      String(button.props.className).includes('size-[48px]')
     )).toBe(true)
   })
 
-  test('the Enter key uses the same neutral colors as the other command keys', () => {
+  test('the Enter key uses a light blue background and a dark blue icon', () => {
     const renderer = TestRenderer.create(
       <TerminalControls
         onSendKey={() => {}}
@@ -85,10 +86,8 @@ describe('TerminalControls', () => {
       return String(button?.props.className).split(/\s+/).filter(Boolean)
     }
     const enter = classesOf('Enter')
-    expect(enter).toEqual(expect.arrayContaining(['bg-surface', 'border-border', 'text-secondary']))
-    expect(enter).not.toContain('bg-accent/20')
-    expect(enter).not.toContain('border-accent/40')
-    expect(enter).not.toContain('text-accent')
+    expect(enter).toEqual(expect.arrayContaining(['bg-blue-200', 'border-blue-300', 'text-blue-900']))
+    expect(enter).not.toContain('bg-surface')
     expect(classesOf('Delete word')).toEqual(
       expect.arrayContaining(['bg-surface', 'border-border', 'text-secondary', 'border'])
     )

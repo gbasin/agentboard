@@ -19,6 +19,10 @@ test('old known logs skip unchanged extraction and matching while rewrites and u
   const db = initDatabase({ path: ':memory:' })
   try {
     fs.writeFileSync(logPath, line('original'))
+    // Give the equal-size rewrite a distinct stat revision even on filesystems
+    // where both writes land in the same timestamp tick.
+    const originalTime = new Date('2020-01-01T00:00:00Z')
+    fs.utimesSync(logPath, originalTime, originalTime)
     const seed = collectLogEntriesForPaths([logPath])[0]!
     attachLastUserMessage(seed, new Map())
     db.insertSession({ sessionId: 'old', logFilePath: logPath, projectPath: root, slug: 'old',

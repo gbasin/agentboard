@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isolatePrStatusEnv } from './scripts/test-process-env'
 
 const port = Number(process.env.E2E_PORT) || 4173
 const tmuxSession =
@@ -24,6 +25,7 @@ const tmuxTmpDir =
   process.env.E2E_TMUX_TMPDIR || join(tmpdir(), `abe2e-${Date.now()}`)
 process.env.E2E_TMUX_TMPDIR = tmuxTmpDir
 mkdirSync(tmuxTmpDir, { recursive: true })
+isolatePrStatusEnv(process.env, tmuxTmpDir)
 process.env.TMUX_TMPDIR = tmuxTmpDir
 delete process.env.TMUX
 
@@ -64,6 +66,7 @@ process.env.PI_CODING_AGENT_DIR = ompDir
 // notice mid-test.
 process.env.DEVIN_CLI_DIR = devinDir
 process.env.GROK_HOME = grokDir
+process.env.AGENTBOARD_ANTIGRAVITY_HOME = join(tmuxTmpDir, 'antigravity-cli')
 
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -87,7 +90,7 @@ export default defineConfig({
     // test produces), so discovery silently falls back to the 15s
     // reconciliation tick and seeds outlive 20s expect timeouts. Polling
     // makes discovery a real 5s cycle on CI.
-    command: `[ -d dist/client ] || bun run build && LC_ALL=C LANG=C PORT=${port} TMUX_SESSION=${tmuxSession} AGENTBOARD_STATIC_DIR=dist/client AGENTBOARD_LOG_WATCH_MODE=poll bun src/server/index.ts`,
+    command: `[ -d dist/client ] || bun run build && PATH="$E2E_TMUX_TMPDIR/fixture-bin:$PATH" LC_ALL=C LANG=C PORT=${port} TMUX_SESSION=${tmuxSession} AGENTBOARD_STATIC_DIR=dist/client AGENTBOARD_LOG_WATCH_MODE=poll bun src/server/index.ts`,
     url: `http://localhost:${port}`,
     reuseExistingServer: !process.env.CI,
     timeout: 120000,

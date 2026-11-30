@@ -1,5 +1,65 @@
 # Changelog
 
+## [0.49.0](https://github.com/gbasin/agentboard/compare/v0.48.3...v0.49.0) (2026-11-29)
+
+
+### Features
+
+* improve mobile terminal quick keys ([#621](https://github.com/gbasin/agentboard/issues/621)) ([631dff7](https://github.com/gbasin/agentboard/commit/631dff78e5f251f602c31024ff017041689902f0))
+
+## [0.48.3](https://github.com/gbasin/agentboard/compare/v0.48.2...v0.48.3) (2026-11-28)
+
+
+### Bug Fixes
+
+* keep Claude fork prompts off parent session cards ([#619](https://github.com/gbasin/agentboard/issues/619)) ([a6c0723](https://github.com/gbasin/agentboard/commit/a6c07235b03083566dfe7703094e0dcdc8b6929b))
+
+## [0.48.2](https://github.com/gbasin/agentboard/compare/v0.48.1...v0.48.2) (2026-11-24)
+
+
+### Bug Fixes
+
+* recover PR chips from Antigravity background commands ([#616](https://github.com/gbasin/agentboard/issues/616)) ([4f28483](https://github.com/gbasin/agentboard/commit/4f284832f28b938838b2a86bcd03386c47113a8e))
+
+## [0.48.1](https://github.com/gbasin/agentboard/compare/v0.48.0...v0.48.1) (2026-11-24)
+
+
+### Bug Fixes
+
+* scroll the visible tmux pane and launch Antigravity in fullscreen ([#613](https://github.com/gbasin/agentboard/issues/613)) ([319e92a](https://github.com/gbasin/agentboard/commit/319e92acb485b630b4967bb33bcb00ca6179fe5f))
+
+## [0.48.0](https://github.com/gbasin/agentboard/compare/v0.47.0...v0.48.0) (2026-11-23)
+
+
+### Features
+
+* share PR status across boards and refresh active repositories every 30 seconds ([#607](https://github.com/gbasin/agentboard/issues/607)) ([911f9e3](https://github.com/gbasin/agentboard/commit/911f9e35427d0a306795f617c3c90913f72bc63f))
+
+
+### Bug Fixes
+
+* recover PR chips after chained Git and Python commands ([#612](https://github.com/gbasin/agentboard/issues/612)) ([fdf5792](https://github.com/gbasin/agentboard/commit/fdf5792f8fb4835557835d64b31034081a624e41))
+
+## [0.47.0](https://github.com/gbasin/agentboard/compare/v0.46.11...v0.47.0) (2026-11-23)
+
+
+### Features
+
+* support Google Antigravity CLI sessions ([#608](https://github.com/gbasin/agentboard/issues/608)) ([d33937b](https://github.com/gbasin/agentboard/commit/d33937b7db1d0198f82870b5c5d03f9796520443))
+
+
+### Bug Fixes
+
+* display linked images in the Codex terminal file viewer ([#609](https://github.com/gbasin/agentboard/issues/609)) ([6329979](https://github.com/gbasin/agentboard/commit/63299792e601d39643662017bc321543b215a2f1))
+
+## [0.46.11](https://github.com/gbasin/agentboard/compare/v0.46.10...v0.46.11) (2026-11-22)
+
+
+### Bug Fixes
+
+* **e2e:** stop the agentboard server before teardown removes the run dir ([#601](https://github.com/gbasin/agentboard/issues/601)) ([7d16340](https://github.com/gbasin/agentboard/commit/7d16340c0c290e84b14e4e468598bfacb338a1eb))
+* retain completed Claude children across activity scans ([#605](https://github.com/gbasin/agentboard/issues/605)) ([b72f575](https://github.com/gbasin/agentboard/commit/b72f5753793afd2f6ab9dd2ace215f53d7153e6d))
+
 ## [0.46.10](https://github.com/gbasin/agentboard/compare/v0.46.9...v0.46.10) (2026-11-19)
 
 

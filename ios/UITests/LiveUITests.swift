@@ -99,8 +99,8 @@ final class LiveUITests: XCTestCase {
         capture("tmux-history-returned-to-live")
     }
 
-    /// Same distance and velocity, with/without an endpoint hold. This fails
-    /// without momentum even though ordinary scrollback still works.
+    /// Compare a slow drag and a flick along the same path, then verify that
+    /// exiting copy mode returns to live output and stays there.
     func testFlickTravelsFurtherAndExitCopyModeStaysLive() throws {
         let app = launch(); open("native-live-one", app: app)
         let token = String(UUID().uuidString.prefix(8))
@@ -115,41 +115,39 @@ final class LiveUITests: XCTestCase {
             }
             return try XCTUnwrap(values.min(), "Expected seeded rows in terminal: " + text)
         }
-        // Momentum reaches tmux as a stream of scroll requests; under backend
-        // lag it is still arriving after a fixed pause. Measure once the
-        // earliest visible row stops changing.
-        func settledEarliest() throws -> Int {
-            var previous = try earliest()
-            for _ in 0..<20 {
-                Thread.sleep(forTimeInterval: 1)
+        func settledDrag(from live: Int) throws -> Int {
+            let deadline = Date().addingTimeInterval(20)
+            var previous = live
+            repeat {
                 let current = try earliest()
-                if current == previous { return current }
+                if current < live - 10 && current == previous { return current }
                 previous = current
-            }
-            return previous
+                Thread.sleep(forTimeInterval: 1)
+            } while Date() < deadline
+            return try XCTUnwrap(nil, "Reference drag did not settle in history (live: \(live), last: \(previous))")
         }
-        func swipe(hold: TimeInterval) {
+        func swipe(velocity: Double) {
             terminal.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.2))
                 .press(forDuration: 0, thenDragTo: terminal.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.8)),
-                       withVelocity: XCUIGestureVelocity(rawValue: 1200), thenHoldForDuration: hold)
+                       withVelocity: XCUIGestureVelocity(rawValue: velocity), thenHoldForDuration: 0)
         }
-        swipe(hold: 0.25)
-        let drag = try settledEarliest()
+        // Use identical coordinates and a reference speed below WebKit's coast threshold.
+        let live = try earliest()
+        swipe(velocity: 60)
+        let drag = try settledDrag(from: live)
         app.buttons["Session actions"].tap(); app.tapNativeMenuAction("Scroll to bottom")
         XCTAssertTrue(output("FLICK_\(token)_400", in: app).waitForExistence(timeout: 5))
-        swipe(hold: 0)
-        var flick = try settledEarliest()
-        // A starved runner can deliver the synthesized release late, which
-        // UIKit reads as a stop with no velocity. Without momentum the flick
-        // lands on the drag's row; measure one more flick from live output.
-        if flick >= drag - 10 {
-            app.buttons["Session actions"].tap(); app.tapNativeMenuAction("Scroll to bottom")
-            XCTAssertTrue(output("FLICK_\(token)_400", in: app).waitForExistence(timeout: 5))
-            swipe(hold: 0)
-            flick = try settledEarliest()
+        swipe(velocity: 1200)
+        // Scroll events reach tmux asynchronously, so wait for the measured
+        // distance itself rather than sampling after a fixed pause.
+        let deadline = Date().addingTimeInterval(20)
+        var flick = try earliest()
+        while flick >= drag - 10 && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.5)
+            flick = try earliest()
         }
-        XCTAssertLessThan(flick, drag - 10, "Flick must traverse more history than the same drag held still at release")
-        let evidence = XCTAttachment(string: "Earliest visible row: held drag \(drag), flick \(flick); additional history \(drag - flick) lines")
+        XCTAssertLessThan(flick, drag - 10, "Flick must traverse more history than a slow drag along the same path")
+        let evidence = XCTAttachment(string: "Earliest visible row: slow drag \(drag), flick \(flick); additional history \(drag - flick) lines")
         evidence.name = "flick-distance"; evidence.lifetime = .keepAlways; add(evidence)
         capture("flick-momentum-history")
         app.buttons["Session actions"].tap(); app.tapNativeMenuAction("Exit copy mode")

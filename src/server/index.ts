@@ -3,7 +3,7 @@ import { startOwnedTerminal, sshTerminalSessionName } from './terminal/startOwne
 import { activityKey } from './sessionActivityProtocol'
 import { TerminalRelayClient } from './relay/client'
 import type { RelayToParent } from './relay/protocol'
-import { CopyModeQuery } from './copyModeQuery'
+import { copyModeCommand, CopyModeQuery, resolveLocalCopyModeTarget } from './copyModeQuery'
 import { capturePaneSnapshot } from './paneSnapshot'
 import { SessionReadClient } from './sessionReadClient'
 import type { Server, ServerWebSocket } from 'bun'
@@ -51,7 +51,8 @@ import { catalogMessage, sessionSummary } from './catalogMessages'
 import { CATALOG_VERSION, catalogVersionFromUrl } from '../shared/catalogProtocol'
 import { startCatalogUpgradeNotice } from './catalogUpgrade'
 import { getCodexSubagentIndex, setCodexSubagentIndexListener } from './subagentLogs'
-import { fetchPrChecks, fetchPrInfo, parsePrUrl } from './prInfo'
+import { BoardPrStatus } from './boardPrStatus'
+import { createPrStatusProvider } from './prStatusProvider'
 import { getLogSearchDirs } from './logDiscovery'
 import {
   createStartupLifecycle,
@@ -70,6 +71,7 @@ import {
   TerminalProxyError,
 } from './terminal'
 import type { ITerminalProxy } from './terminal'
+import { antigravityProjectPath } from './antigravityLogs'
 import { resolveProjectPath } from './paths'
 import {
   HISTORY_MAX_AGE_MIN_HOURS,
@@ -604,8 +606,16 @@ async function ensureBaseSessionForRefreshAsync(context: string): Promise<boolea
 }
 const registry = new SessionRegistry()
 const thumbnailClient = new MediaThumbnailClient()
+const prProvider = createPrStatusProvider(path.join(config.dataDir, 'pr-status.sqlite'), infos => {
+  const local = boardPrStatus.changes(infos)
+  if (local.length) broadcast({ type: 'pr-status', infos: local })
+})
+const boardPrStatus = new BoardPrStatus(prProvider)
+prProvider.mount(app)
+app.route('/api', boardPrStatus.routes())
 const metadataPublisher = new SessionMetadataPublisher(registry, config.hostLabel)
 const metadataClient = new SessionMetadataClient((record, metadata) => {
+  boardPrStatus.discover(metadata.prs)
   metadataPublisher.queue(record, metadata)
 })
 
@@ -1424,14 +1434,14 @@ function scheduleLastUserMessageCapture(sessionId: string) {
   }
   const timer = setTimeout(() => {
     lastUserMessageTimers.delete(tmuxWindow)
-    void captureLastUserMessage(tmuxWindow)
+    void captureLastUserMessage(tmuxWindow, session.agentType)
   }, config.enterRefreshDelayMs)
   lastUserMessageTimers.set(tmuxWindow, timer)
 }
 
-async function captureLastUserMessage(tmuxWindow: string) {
+async function captureLastUserMessage(tmuxWindow: string, agentType?: AgentType) {
   try {
-    const captured = await lastUserMessageWorker.getLastUserMessage(tmuxWindow)
+    const captured = await lastUserMessageWorker.getLastUserMessage(tmuxWindow, undefined, agentType)
     const message = captured?.trim() ? stripPastePlaceholders(captured) : ''
     if (!message || message !== captured) {
       // Empty capture, or a paste the TUI collapsed to a "[Pasted text …]"
@@ -1548,24 +1558,6 @@ app.post('/api/client-log', async (c) => {
 
 app.get('/api/health', (c) => c.json({ ok: true }))
 app.get('/api/sessions', (c) => c.json(registry.getAll().map(sessionSummary)))
-
-// Eager tier for PR chips: state/title/author, batched + 60s cached.
-app.post('/api/pr-info', async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    urls?: unknown
-  } | null
-  const urls = Array.isArray(body?.urls)
-    ? body.urls.filter((u): u is string => typeof u === 'string').slice(0, 50)
-    : []
-  return c.json(await fetchPrInfo(urls))
-})
-
-// Lazy tier for hover cards: includes CI check rollup.
-app.get('/api/pr-checks', async (c) => {
-  const url = c.req.query('url') ?? ''
-  if (!parsePrUrl(url)) return c.json({ error: 'Invalid PR url' }, 400)
-  return c.json(await fetchPrChecks(url))
-})
 
 app.get('/api/session-preview/:sessionId', async (c) => {
   const sessionId = c.req.param('sessionId')
@@ -2499,6 +2491,7 @@ const startupLifecycle = createStartupLifecycle({
 })
 
 export const startupReady = (async () => {
+  prProvider.start()
   try {
     await refreshSessionsAsync()
   } catch (error) {
@@ -2541,6 +2534,7 @@ export const startupReady = (async () => {
 // Cleanup all terminals on server shutdown
 async function cleanupAllTerminals() {
   metadataPublisher.dispose()
+  await prProvider.stop()
   await terminalRelay?.shutdown()
   ownershipObserver?.stop()
   persistenceRuntime?.stop()
@@ -3173,7 +3167,8 @@ async function handleCancelCopyMode(sessionId: string, ws: ServerWebSocket<WSDat
 
   try {
     // Exit tmux copy-mode quietly.
-    const target = resolveCopyModeTarget(sessionId, ws, session)
+    const attachedTarget = resolveCopyModeTarget(sessionId, ws, session)
+    const target = resolveLocalCopyModeTarget(attachedTarget, ws.data.currentSessionId === sessionId ? ws.data.terminal : null)
     if (session.remote && session.host) {
       await runRemoteTmux(session.host, ['send-keys', '-X', '-t', target, 'cancel'])
     } else {
@@ -3194,11 +3189,12 @@ async function handleCheckCopyMode(sessionId: string, ws: ServerWebSocket<WSData
   if (session.remote && !config.remoteAllowAttach) return
 
   const attachSeq = ws.data.terminalAttachSeq
-  const target = resolveCopyModeTarget(sessionId, ws, session)
+  const attachedTarget = resolveCopyModeTarget(sessionId, ws, session)
+  const terminal = ws.data.currentSessionId === sessionId ? ws.data.terminal : null
+  const target = resolveLocalCopyModeTarget(attachedTarget, terminal)
+  const tty = terminal?.getMode() === 'pty' ? terminal.getClientTty() : null
   const status = await ws.data.copyModeQuery.read(async () => {
-    // Copy mode, alternate screen, and application-owned mouse tracking.
-    const args = ['display-message', '-p', '-t', target,
-      '#{pane_in_mode},#{alternate_on},#{mouse_any_flag}']
+    const args = copyModeCommand(target, tty)
     if (session.remote && session.host) {
       const result = await runRemoteTmux(session.host, args)
       return result.stdout ?? ''
@@ -3688,6 +3684,9 @@ function handleSessionHibernate(
     isHibernating: true,
     lastResumeError: null,
   }
+  if (!record.projectPath && liveSession.projectPath) {
+    markerPatch.projectPath = liveSession.projectPath
+  }
   if (liveSession.command && !record.launchCommand) {
     markerPatch.launchCommand = liveSession.command
   }
@@ -3863,6 +3862,7 @@ function getResumeCommandTemplate(agentType: AgentType): string {
   if (agentType === 'devin') {
     return config.devinResumeCmd
   }
+  if (agentType === 'antigravity') return config.antigravityResumeCmd
   if (agentType === 'grok') {
     return config.grokResumeCmd
   }
@@ -3908,6 +3908,12 @@ function buildResumeCommand(
       // strip -c / --continue (omp "continue previous session" flags)
       .replace(/(?:^|\s)--continue\b/g, ' ')
       .replace(/(?:^|\s)-c(?=\s|$)/g, ' ')
+  }
+
+  if (record.agentType === 'antigravity') {
+    flags = flags
+      .replace(new RegExp(`(?:^|\\s)--conversation(?:\\s+|=)${resumableArg.source}`, 'g'), ' ')
+      .replace(/(?:^|\s)(?:-c|--continue)(?=\s|$)/g, ' ')
   }
 
   flags = flags.replace(/\s+/g, ' ').trim()
@@ -4203,6 +4209,7 @@ function handleSessionWake(
     const command = buildResumeCommand(latest)
     const projectPath =
       latest.projectPath ||
+      (latest.agentType === 'antigravity' && antigravityProjectPath(sessionId)) ||
       process.env.HOME ||
       process.env.USERPROFILE ||
       '.'

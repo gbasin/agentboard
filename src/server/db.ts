@@ -1,9 +1,11 @@
+import { restrictDatabaseFiles } from './databasePermissions'
 import { mapRow } from './sessionRecord'
 import { readSessionLists } from './sessionReads'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Database as SQLiteDatabase } from 'bun:sqlite'
 import type { AgentType } from '../shared/types'
+import { isValidSyncedSetting, migrateLegacyAntigravityPreset, type SyncedCommandPreset } from '../shared/syncedSettings'
 import { logger } from './logger'
 import { resolveProjectPath } from './paths'
 import { acquireDatabaseOwner } from './persistence/ownership'
@@ -165,7 +167,7 @@ const AGENT_SESSIONS_COLUMNS_SQL = `
   session_id TEXT UNIQUE,
   log_file_path TEXT NOT NULL UNIQUE,
   project_path TEXT,
-  agent_type TEXT NOT NULL CHECK (agent_type IN ('claude', 'claude-rp', 'codex', 'pi', 'devin', 'grok', 'omp')),
+  agent_type TEXT NOT NULL CHECK (agent_type IN ('claude', 'claude-rp', 'codex', 'pi', 'devin', 'grok', 'omp', 'antigravity')),
   display_name TEXT,
   created_at TEXT NOT NULL,
   last_activity_at TEXT NOT NULL,
@@ -179,7 +181,8 @@ const AGENT_SESSIONS_COLUMNS_SQL = `
   last_known_log_size INTEGER,
   is_codex_exec INTEGER NOT NULL DEFAULT 0,
   slug TEXT,
-  launch_command TEXT
+  launch_command TEXT,
+  last_known_log_revision TEXT
 `
 
 const CREATE_TABLE_SQL = `
@@ -226,22 +229,6 @@ function readJournalMode(db: SQLiteDatabase): string {
     return String(row?.journal_mode ?? 'unknown').toLowerCase()
   } catch {
     return 'unknown'
-  }
-}
-
-/**
- * Session data (prompts, paths) is private to the user. The WAL and shared
- * memory files hold the same data, so they get the same mode; they exist only
- * after the WAL switch, and are best-effort since SQLite may recreate them.
- */
-function restrictDatabaseFiles(dbPath: string) {
-  fs.chmodSync(dbPath, 0o600)
-  for (const suffix of ['-wal', '-shm']) {
-    try {
-      fs.chmodSync(`${dbPath}${suffix}`, 0o600)
-    } catch {
-      // Not created yet, or already gone after a checkpoint.
-    }
   }
 }
 
@@ -680,7 +667,36 @@ function initializeConnection(
       }
     },
   }
+  migrateSyncedAntigravityPreset(api)
   return api
+}
+
+function migrateSyncedAntigravityPreset(db: SessionDatabase) {
+  const marker = 'synced_settings.antigravity_fullscreen_migrated'
+  if (db.getAppSetting(marker) !== null) return
+
+  db.db.transaction(() => {
+    if (db.getAppSetting(marker) !== null) return
+    const key = 'synced_settings.commandPresets'
+    const raw = db.getAppSetting(key)
+    if (raw !== null) {
+      let value: unknown
+      try {
+        value = JSON.parse(raw)
+      } catch {
+        // Leave corrupt settings untouched. The settings endpoint skips them.
+      }
+      if (isValidSyncedSetting('commandPresets', value)) {
+        const presets = value as SyncedCommandPreset[]
+        const migrated = presets.map(migrateLegacyAntigravityPreset)
+        if (migrated.some((preset, index) => preset !== presets[index])) {
+          db.setAppSetting(key, JSON.stringify(migrated))
+        }
+      }
+    }
+    // Later explicit edits to the original command are ordinary synced values.
+    db.setAppSetting(marker, '1')
+  }).immediate()
 }
 
 function ensureDataDir(dbPath: string) {
@@ -982,7 +998,8 @@ function migrateAgentTypeConstraint(db: SQLiteDatabase) {
     tableInfo.sql.includes("'pi'") &&
     tableInfo.sql.includes("'devin'") &&
     tableInfo.sql.includes("'grok'") &&
-    tableInfo.sql.includes("'omp'")
+    tableInfo.sql.includes("'omp'") &&
+    tableInfo.sql.includes("'antigravity'")
   ) {
     return
   }
@@ -1017,7 +1034,8 @@ function migrateAgentTypeConstraint(db: SQLiteDatabase) {
         wake_started_at,
         last_known_log_size,
         is_codex_exec,
-        launch_command
+        launch_command,
+        last_known_log_revision
       )
       SELECT
         id,
@@ -1036,7 +1054,8 @@ function migrateAgentTypeConstraint(db: SQLiteDatabase) {
         ${wakeStartedAtSelect},
         last_known_log_size,
         is_codex_exec,
-        ${launchCommandSelect}
+        ${launchCommandSelect},
+        ${existingColumns.includes('last_known_log_revision') ? 'last_known_log_revision' : 'NULL'}
       FROM agent_sessions_old_agent_type_migrate
     `)
     db.exec('DROP TABLE agent_sessions_old_agent_type_migrate')

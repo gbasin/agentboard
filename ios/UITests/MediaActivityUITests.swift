@@ -80,9 +80,10 @@ final class MediaActivityUITests: XCTestCase {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: next)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
         next.tap()
-        // Previous enables once the neighbor image loads.
+        // Neighbor controls stay disabled until the lookup for the new image completes.
         let previous = app.buttons["Previous"]
-        XCTAssertTrue(waitUntil(timeout: 15) { previous.exists && previous.isEnabled })
+        XCTAssertTrue(waitUntil(timeout: 15) { previous.exists && previous.isEnabled },
+                       "Previous did not become enabled after opening the next image")
         capture("image-neighbor")
         let preview = app.navigationBars["Media"]
         preview.buttons["Done"].tap()
