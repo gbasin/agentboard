@@ -75,6 +75,28 @@ extension XCUIApplication {
         XCTFail("Menu action is unreachable: \(title)", file: file, line: line)
     }
 
+    /// Tap a menu anchor until its popup is presented. A tap can reach a
+    /// UIButton whose menu is its primary action and still present no menu;
+    /// tapNativeMenuAction would then wait for a popup nobody asked for.
+    /// Presentation can take seconds on a loaded runner, so tap again only
+    /// after a quiet period, and only while no popup exists: a tap while
+    /// one is open would dismiss it. Use on screens with no other collection view.
+    func openNativeMenu(_ anchor: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let popup = self.collectionViews.firstMatch
+        guard anchor.waitForExistence(timeout: 10) else {
+            attachNavigationFailure("menu-anchor")
+            XCTFail("Menu anchor is missing: \(anchor)", file: file, line: line)
+            return
+        }
+        for _ in 0..<3 {
+            if popup.exists { return }
+            anchor.tap()
+            if popup.waitForExistence(timeout: 10) { return }
+        }
+        attachNavigationFailure("menu-anchor")
+        XCTFail("Menu did not open from \(anchor)", file: file, line: line)
+    }
+
     func tapVisibleConfirmation(_ identifier: String, inSheet sheet: String, file: StaticString = #filePath, line: UInt = #line) {
         let button = self.buttons[identifier]
         // At accessibility text sizes the confirmation row starts below the

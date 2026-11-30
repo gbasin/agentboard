@@ -70,7 +70,8 @@ final class NativeParityUITests: XCTestCase {
     private func tap(_ title: String, in app: XCUIApplication, preferUp: Bool = false) {
         let button = app.buttons[title]; reveal(button, in: app, preferUp: preferUp); button.tap()
     }
-    private func tapMenu(_ title: String, in app: XCUIApplication) {
+    private func tapSessionAction(_ title: String, in app: XCUIApplication) {
+        app.openNativeMenu(app.buttons["Session actions"])
         app.tapNativeMenuAction(title)
     }
 
@@ -116,11 +117,11 @@ final class NativeParityUITests: XCTestCase {
         app.buttons["Create"].tap()
         XCTAssertTrue(app.waitForTerminalInput(), "Created terminal did not attach\n" + app.debugDescription)
         XCTAssertTrue(app.webViews.firstMatch.exists)
-        app.buttons["Session actions"].tap(); tapMenu("Duplicate session", in: app)
+        tapSessionAction("Duplicate session", in: app)
         XCTAssertTrue(app.textFields["session-command"].waitForExistence(timeout: 5))
         XCTAssertTrue((app.textFields["session-project"].value as? String ?? "").hasSuffix("/tmp/ab-ios-parity/project"))
         app.buttons["Cancel"].tap()
-        app.buttons["Session actions"].tap(); tapMenu("Hibernate session", in: app)
+        tapSessionAction("Hibernate session", in: app)
         app.tapVisibleConfirmation("confirm-end-session", inSheet: "Hibernate session")
         XCTAssertTrue(app.navigationBars["Sessions"].waitForExistence(timeout: 15))
         app.buttons["Library"].tap(); search(name, in: app)
@@ -167,9 +168,9 @@ final class NativeParityUITests: XCTestCase {
         app.buttons["Filter and sort"].tap(); XCTAssertTrue(app.navigationBars["Filter and sort"].waitForExistence(timeout: 5)); capture("filters")
         tap("Clear filters", in: app); app.buttons["Done"].tap()
         openSession("native-live-one", in: app)
-        app.buttons["Session actions"].tap(); tapMenu("Media and links", in: app)
+        tapSessionAction("Media and links", in: app)
         XCTAssertTrue(app.navigationBars["Media and links"].waitForExistence(timeout: 5)); capture("media-empty"); app.buttons["Done"].tap()
-        app.buttons["Session actions"].tap(); tapMenu("Attach file", in: app)
+        tapSessionAction("Attach file", in: app)
         XCTAssertTrue(app.buttons["Choose file"].waitForExistence(timeout: 5)); capture("attach-file")
         app.buttons["Choose file"].tap()
         let filePicker = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
@@ -188,7 +189,7 @@ final class NativeParityUITests: XCTestCase {
         let actions = app.buttons["Session actions"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: actions)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
-        actions.tap(); tapMenu("Number keys", in: app)
+        tapSessionAction("Number keys", in: app)
         XCTAssertTrue(app.buttons["7"].waitForExistence(timeout: 5))
         let keyRows = ["1", "4", "7", ".", "Delete"].map { app.buttons[$0] }
         for key in keyRows { XCTAssertGreaterThanOrEqual(key.frame.height, 44); XCTAssertTrue(key.isHittable) }
@@ -237,7 +238,7 @@ final class NativeParityUITests: XCTestCase {
         let app = app()
         openSession("native-live-one", in: app)
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10))
-        app.buttons["Session actions"].tap(); tapMenu("Attach file", in: app)
+        tapSessionAction("Attach file", in: app)
         chooseFirstPhoto(in: app)
         XCTAssertTrue(app.buttons["confirm-attachments"].waitForExistence(timeout: 10))
         // A fresh picker selection must append only the explicit new selection,
@@ -277,7 +278,7 @@ final class NativeParityUITests: XCTestCase {
         let app = app()
         openSession("native-live-one", in: app)
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10))
-        app.buttons["Session actions"].tap(); tapMenu("Attach file", in: app)
+        tapSessionAction("Attach file", in: app)
         app.buttons["Choose file"].tap()
         // Files can reopen the last folder. Do not navigate away from an already visible fixture.
         let picker = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
