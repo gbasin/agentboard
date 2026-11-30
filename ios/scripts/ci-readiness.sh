@@ -20,3 +20,24 @@ wait_backend_ready() {
     if [ "$SECONDS" -lt "$deadline" ]; then sleep 1; fi
   done
 }
+# A fresh hosted runner stays above load 50 for about its first 25 minutes,
+# and UI waits on the app's own screens then time out. Before the first
+# batch's tests, wait until the 1-minute load average drops below the
+# threshold. Start anyway after the timeout: the wait buys margin, it is
+# not a precondition.
+wait_load_settled() {
+  local threshold=$1 timeout=$2 poll=${IOS_E2E_LOAD_POLL_SECONDS:-10}
+  local deadline=$((SECONDS + timeout)) load
+  while :; do
+    load=$(sysctl -n vm.loadavg | tr -d '{}' | awk '{print $1}')
+    if awk -v l="$load" -v t="$threshold" 'BEGIN { exit !(l < t) }'; then
+      echo "[ios-ci] load $load below $threshold after $((SECONDS - deadline + timeout)) s"
+      return 0
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "[ios-ci] load $load still at or above $threshold after $timeout s; starting tests"
+      return 0
+    fi
+    sleep "$poll"
+  done
+}

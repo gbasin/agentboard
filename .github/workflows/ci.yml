@@ -264,7 +264,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Install tmux
-        run: brew install tmux
+        run: scripts/brew-install.sh tmux
 
       - name: PTY leak regression tests (real tmux)
         run: |
