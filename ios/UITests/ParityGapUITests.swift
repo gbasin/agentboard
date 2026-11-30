@@ -120,6 +120,21 @@ final class ParityGapUITests: XCTestCase {
         return settings
     }
 
+    /// The manual order the fixture has stored, read without an XCTest wait
+    /// so it can run inside a polling condition.
+    private func storedManualOrder() -> [String]? {
+        let finished = DispatchSemaphore(value: 0)
+        var order: [String]?
+        URLSession.shared.dataTask(with: URL(string: base + "/api/settings/synced")!) { data, _, _ in
+            if let data, let decoded = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                order = (decoded["settings"] as? [String: Any])?["manualSessionOrder"] as? [String]
+            }
+            finished.signal()
+        }.resume()
+        _ = finished.wait(timeout: .now() + 5)
+        return order
+    }
+
     func testManualReorderUsesNativeDragAndPersistsAfterRelaunch() {
         let app = launch("reorder")
         let first = app.buttons["session-alpha-local"]
@@ -127,7 +142,8 @@ final class ParityGapUITests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         reveal(second, in: app)
         XCTAssertLessThan(first.frame.midY, second.frame.midY)
-        let (moved, problem) = SessionReorder(app: app, moving: "Alpha remote", anchor: "Alpha local").moveAboveAnchor()
+        let reorder = SessionReorder(app: app, moving: "Alpha remote", anchor: "Alpha local")
+        let (moved, problem) = reorder.moveAboveAnchor { self.storedManualOrder() == ["alpha-remote-agent", "alpha-local-agent"] }
         XCTAssertTrue(moved, problem + ": " + app.debugDescription)
         app.buttons["Done"].tap()
         XCTAssertTrue(waitUntil(timeout: 5) { second.exists && first.exists && second.frame.midY < first.frame.midY })

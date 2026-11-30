@@ -3,7 +3,7 @@ import XCTest
 /// Drives the session list's native manual reorder: Edit, drag one row's
 /// reorder handle above another row, and verify the new order.
 ///
-/// Two CI failures shape this helper:
+/// Three CI failures shape this helper:
 /// - Edit animates the reorder handles into place. Under load, a query made
 ///   during that transition can read a handle whose activation point is not
 ///   valid yet, and `isHittable` fails the test ("Failed to determine
@@ -14,6 +14,11 @@ import XCTest
 ///   A retry that reuses the drop point measured before that drag can land on
 ///   the wrong place. Before each attempt, wait for the rows to return to
 ///   their slots (leave and re-enter Edit if they do not) and measure again.
+/// - A drag can move the row on screen while the app never stores the move:
+///   `onMove` does not run, no settings write reaches the server, and Done
+///   puts the row back. The on-screen order alone is not proof. A move counts
+///   only when `committed` confirms the stored order; otherwise leave and
+///   re-enter Edit and drag again.
 struct SessionReorder {
     let app: XCUIApplication
     /// Session names as they appear in the rows' accessibility labels.
@@ -131,24 +136,33 @@ struct SessionReorder {
         }
     }
 
-    /// Enter Edit, drag until the moving row is above the anchor, and stay in
-    /// Edit. Each attempt starts from rows at rest and measures the drop
-    /// point again. Returns false with an explanation on failure.
-    func moveAboveAnchor(attempts: Int = 3) -> (Bool, String) {
+    /// Enter Edit, drag until the moving row is above the anchor and
+    /// `committed` reports the stored order, and stay in Edit. Each attempt
+    /// starts from rows at rest and measures the drop point again. Returns
+    /// false with an explanation on failure.
+    func moveAboveAnchor(attempts: Int = 3, committed: @escaping () -> Bool) -> (Bool, String) {
         guard var restGap = beginEditing() else { return (false, "Edit did not show settled reorder handles") }
+        let stored = { moved && committed() }
         for attempt in 1...attempts {
             let atRest = settled { abs(Self.gap($0) - restGap) < 1 }
             if !waitUntil(timeout: 10, atRest) {
                 record("rows-not-at-rest-before-attempt-\(attempt)")
-                guard endEditing(), let gap = beginEditing() else { return (moved, "Could not restart Edit after a displaced drag") }
+                guard endEditing(), let gap = beginEditing() else { return (stored(), "Could not restart Edit after a displaced drag") }
                 restGap = gap
             }
-            if moved { return (true, "") }
+            if stored() { return (true, "") }
             guard revealMovingHandle() else { return (false, "The moving reorder handle stayed outside the visible list") }
             if let problem = drag() { return (false, problem) }
-            if waitUntil(timeout: 5, { moved }) { return (true, "") }
-            record("drag-attempt-\(attempt)-did-not-move")
+            if waitUntil(timeout: 10, stored) { return (true, "") }
+            let shownMoved = moved
+            record("drag-attempt-\(attempt)-" + (shownMoved ? "moved-without-commit" : "did-not-move"))
+            if shownMoved {
+                // The list shows an order the app did not store. Leave Edit so
+                // the list shows the stored order again, then start over.
+                guard endEditing(), let gap = beginEditing() else { return (stored(), "Could not restart Edit after an uncommitted move") }
+                restGap = gap
+            }
         }
-        return (moved, "The native drag did not move the row after \(attempts) attempts")
+        return (stored(), "The native drag did not store the new order after \(attempts) attempts")
     }
 }
