@@ -111,20 +111,21 @@ final class NativeGlassUITests: XCTestCase {
         XCTAssertTrue(app.buttons["session-alpha-local"].waitForExistence(timeout: 15))
         capture("sessions")
         let activity = app.buttons["activity-alpha-local"]
-        reveal(activity, app: app); activity.tap()
-        XCTAssertTrue(app.navigationBars["Agent activity"].waitForExistence(timeout: 5))
+        reveal(activity, app: app)
+        XCTAssertTrue(app.tapSessionRowControl(activity, session: "alpha-local",
+                                               opening: app.navigationBars["Agent activity"], timeout: 5))
         XCTAssertTrue(app.staticTexts["UI reviewer"].exists)
         capture("activity")
         app.buttons["Done"].tap()
         let prs = app.buttons["pull-requests-alpha-local"]
-        reveal(prs, app: app); prs.tap()
-        XCTAssertTrue(app.buttons["agentboard #525"].waitForExistence(timeout: 5))
+        reveal(prs, app: app)
+        XCTAssertTrue(app.tapSessionRowControl(prs, session: "alpha-local",
+                                               opening: app.buttons["agentboard #525"], timeout: 5))
         capture("pull-requests")
         app.buttons["Done"].tap()
         let row = app.buttons["session-alpha-local"]
         if !row.isHittable { app.collectionViews.firstMatch.swipeDown() }
-        row.tap()
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.tapSessionRowControl(row, session: "alpha-local", opening: app.webViews.firstMatch, timeout: 10))
         XCTAssertTrue(app.waitForTerminalInput())
         let output = app.webViews.firstMatch.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Deterministic capability fixture")).firstMatch
         XCTAssertTrue(output.waitForExistence(timeout: 10))
