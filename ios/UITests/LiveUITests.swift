@@ -38,6 +38,12 @@ final class LiveUITests: XCTestCase {
         app.typeText(command)
         app.tapTerminalKey("Enter")
     }
+    /// A tap can reach the menu button and still present no menu on a loaded
+    /// runner. Wait for the popup, and tap again only while none is shown.
+    func sessionAction(_ title: String, app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        app.openNativeMenu(app.buttons["Session actions"], file: file, line: line)
+        app.tapNativeMenuAction(title, file: file, line: line)
+    }
     func testLiveShellPasteAndBackgroundRecovery() {
         let app = launch()
         let token = String(UUID().uuidString.prefix(8))
@@ -135,7 +141,7 @@ final class LiveUITests: XCTestCase {
         let live = try earliest()
         swipe(velocity: 60)
         let drag = try settledDrag(from: live)
-        app.buttons["Session actions"].tap(); app.tapNativeMenuAction("Scroll to bottom")
+        sessionAction("Scroll to bottom", app: app)
         XCTAssertTrue(output("FLICK_\(token)_400", in: app).waitForExistence(timeout: 5))
         swipe(velocity: 1200)
         // Scroll events reach tmux asynchronously, so wait for the measured
@@ -150,7 +156,7 @@ final class LiveUITests: XCTestCase {
         let evidence = XCTAttachment(string: "Earliest visible row: slow drag \(drag), flick \(flick); additional history \(drag - flick) lines")
         evidence.name = "flick-distance"; evidence.lifetime = .keepAlways; add(evidence)
         capture("flick-momentum-history")
-        app.buttons["Session actions"].tap(); app.tapNativeMenuAction("Exit copy mode")
+        sessionAction("Exit copy mode", app: app)
         XCTAssertTrue(output("FLICK_\(token)_400", in: app).waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertTrue(output("FLICK_\(token)_400", in: app).exists, "Exit copy mode must remain at live output")
@@ -169,7 +175,7 @@ final class LiveUITests: XCTestCase {
                        withVelocity: XCUIGestureVelocity(rawValue: 1200), thenHoldForDuration: 0)
         }
         flick()
-        app.buttons["Session actions"].tap(); app.tapNativeMenuAction("Select text")
+        sessionAction("Select text", app: app)
         let snapshot = app.textViews["terminal-snapshot-text"]
         XCTAssertTrue(snapshot.waitForExistence(timeout: 10))
         let frozen = snapshot.value as? String
@@ -258,8 +264,7 @@ final class LiveUITests: XCTestCase {
         let token = "SNAPSHOT_" + String(UUID().uuidString.prefix(8))
         type("printf '%s\\n' " + token, app: app)
         XCTAssertTrue(output(token, in: app).waitForExistence(timeout: 5))
-        app.buttons["Session actions"].tap()
-        app.tapNativeMenuAction("Select text")
+        sessionAction("Select text", app: app)
         let snapshot = app.textViews["terminal-snapshot-text"]
         XCTAssertTrue(snapshot.waitForExistence(timeout: 10))
         XCTAssertTrue((snapshot.value as? String ?? "").contains(token))
