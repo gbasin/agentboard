@@ -24,10 +24,22 @@ final class DocumentExportUITests: XCTestCase {
         }
         XCTAssertTrue(element.exists); XCTAssertTrue(element.isHittable)
     }
+    /// A tap can reach the segmented control and leave the old segment
+    /// selected, with the control's press lens still open. Wait for the
+    /// segment's own selected state, not the rows it loads, and tap again
+    /// only while it is still unselected.
+    private func selectSegment(_ segment: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(segment.waitForExistence(timeout: 10), file: file, line: line)
+        for _ in 0..<3 {
+            segment.tap()
+            if waitUntil(timeout: 5, { segment.isSelected }) { return }
+        }
+        XCTFail("Segment did not become selected: \(segment.debugDescription)", file: file, line: line)
+    }
     func testDocumentShareToFiles() {
         let app = XCUIApplication(); app.launchArguments = ["-serverURL", "http://127.0.0.1:4151"]; app.launch()
         XCTAssertTrue(app.waitForBoardConnection(timeout: 20)); app.buttons["Library"].tap()
-        app.segmentedControls["library-category"].buttons["History"].tap()
+        selectSegment(app.segmentedControls["library-category"].buttons["History"])
         let history = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Conversation history")).firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 10)); reveal(history, app: app); history.tap()
         let search = app.searchFields["Search"]
