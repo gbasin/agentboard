@@ -21,6 +21,25 @@ window.installTerminalScroll = function (terminal, container, bridge) {
             else remainder = 0;
         });
     };
+    // WebKit stamps touches when UIKit receives them. A busy web process runs
+    // handlers late, so handler time would shrink the release velocity.
+    const stamp = event => {
+        const now = performance.now();
+        const time = event.timeStamp;
+        return Number.isFinite(time) && time > 0 && Math.abs(now - time) < 1000 ? time : now;
+    };
+    // Measure release speed over the last few frames, not one interval: the
+    // final touch segment is often short or arrives a frame late.
+    const releaseVelocity = samples => {
+        const last = samples[samples.length - 1];
+        let first = samples[0];
+        for (let i = samples.length - 2; i >= 0; i--) {
+            first = samples[i];
+            if (last.time - first.time >= 50) break;
+        }
+        const velocity = (first.y - last.y) / Math.max(1, last.time - first.time);
+        return Math.max(-3, Math.min(3, velocity));
+    };
     const emit = delta => {
         remainder += delta;
         const count = Math.trunc(remainder / 30);
@@ -34,7 +53,8 @@ window.installTerminalScroll = function (terminal, container, bridge) {
         reset();
         if (!bridge.live() || event.touches.length !== 1 || terminal.hasSelection()) return;
         const point = event.touches[0];
-        touch = { id: point.identifier, x: point.clientX, y: point.clientY, scrolling: false, time: performance.now(), velocity: 0 };
+        touch = { id: point.identifier, x: point.clientX, y: point.clientY, scrolling: false,
+            samples: [{ time: stamp(event), y: point.clientY }] };
         // Prevent xterm starting its own touch scroll; taps still reach WebKit.
         event.stopImmediatePropagation();
     }, { capture: true, passive: true });
@@ -52,20 +72,17 @@ window.installTerminalScroll = function (terminal, container, bridge) {
             touch.scrolling = true;
         }
         event.preventDefault();
-        const now = performance.now();
-        const elapsed = Math.max(1, now - touch.time);
-        touch.velocity = Math.max(-3, Math.min(3, -dy / elapsed));
-        touch.time = now;
+        touch.samples = [...touch.samples.slice(-7), { time: stamp(event), y: point.clientY }];
         emit(-dy);
         touch.y = point.clientY;
     }, { capture: true, passive: false });
-    container.addEventListener('touchend', () => {
+    container.addEventListener('touchend', event => {
         const last = touch;
-        const now = performance.now();
         touch = null;
-        if (last?.scrolling && now - last.time < 80 && Math.abs(last.velocity) > 0.1) {
-            coast(last.velocity, now);
-        } else reset();
+        const held = last ? stamp(event) - last.samples[last.samples.length - 1].time : Infinity;
+        const velocity = last?.scrolling ? releaseVelocity(last.samples) : 0;
+        if (held < 80 && Math.abs(velocity) > 0.1) coast(velocity, performance.now());
+        else reset();
     }, { capture: true });
     container.addEventListener('touchcancel', reset, { capture: true });
     terminal.attachCustomWheelEventHandler(event => {

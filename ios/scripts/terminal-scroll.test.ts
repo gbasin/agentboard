@@ -27,13 +27,14 @@ function setup() {
   }, { clientHeight: 600, addEventListener: (name: string, handler: any) => { handlers[name] = handler } }, {
     live: () => state.live, input: (data: string) => messages.push(data),
   })
-  const touch = (type: string, y: number, x = 10, count = 1) => {
+  const touch = (type: string, y: number, x = 10, count = 1, timeStamp?: number) => {
     let prevented = false
-    handlers[type]({ touches: Array.from({ length: count }, (_, identifier) => ({ identifier, clientX: x, clientY: y })),
+    handlers[type]({ timeStamp, touches: Array.from({ length: count }, (_, identifier) => ({ identifier, clientX: x, clientY: y })),
       preventDefault: () => { prevented = true }, stopImmediatePropagation() {} })
     return prevented
   }
-  return { state, messages, touch, scroll, advance, frames, wheel: (deltaY: number, deltaMode = 0) => wheel({ deltaY, deltaMode }) }
+  const at = (ms: number) => { now = ms }
+  return { state, messages, touch, scroll, advance, frames, at, wheel: (deltaY: number, deltaMode = 0) => wheel({ deltaY, deltaMode }) }
 }
 
 test('live finger drag reaches tmux history in both directions without local scrolling', () => {
@@ -112,4 +113,41 @@ test('holding still before release and canceled gestures never coast', () => {
     h.touch(cancel ? 'touchcancel' : 'touchend', 250)
     expect(h.frames.size).toBe(0)
   }
+})
+
+const wheelCount = (messages: string[]) => messages.join('').split('M').length - 1
+// A 1,200 pt/s flick sampled every 16 ms, as UIKit stamps it.
+function stampedFlick(h: ReturnType<typeof setup>, handlerTimes: number[], finalStep = 20) {
+  const ys = [100, 120, 140, 160, 180, 200, 200 + finalStep]
+  h.at(handlerTimes[0]); h.touch('touchstart', ys[0], 10, 1, 1000)
+  for (let i = 1; i < ys.length; i++) {
+    h.at(handlerTimes[i]); h.touch('touchmove', ys[i], 10, 1, 1000 + i * 16)
+  }
+  const end = handlerTimes[handlerTimes.length - 1]
+  h.at(end); h.touch('touchend', ys[ys.length - 1], 10, 1, 1000 + ys.length * 16)
+  const dragged = wheelCount(h.messages)
+  for (let i = 0; i < 100; i++) h.advance()
+  return wheelCount(h.messages) - dragged
+}
+
+test('late touch handlers do not shrink momentum', () => {
+  const onTime = stampedFlick(setup(), [1000, 1016, 1032, 1048, 1064, 1080, 1096, 1112])
+  // The busy web process runs the last move and the release 60 ms late.
+  const late = stampedFlick(setup(), [1000, 1016, 1032, 1048, 1064, 1080, 1156, 1172])
+  expect(onTime).toBeGreaterThanOrEqual(8)
+  expect(late).toBe(onTime)
+})
+
+test('a short final touch segment keeps the flick speed', () => {
+  const coast = stampedFlick(setup(), [1000, 1016, 1032, 1048, 1064, 1080, 1096, 1112], 4)
+  expect(coast).toBeGreaterThanOrEqual(6)
+})
+
+test('release long after the last move never coasts, by touch time', () => {
+  const h = setup()
+  h.at(1000); h.touch('touchstart', 100, 10, 1, 1000)
+  h.touch('touchmove', 250, 10, 1, 1050)
+  // Handlers run promptly but the finger held still for 100 ms.
+  h.touch('touchend', 250, 10, 1, 1150)
+  expect(h.frames.size).toBe(0)
 })
