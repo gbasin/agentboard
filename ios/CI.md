@@ -74,17 +74,17 @@ The run exposed omitted parity dependencies in the native test target and a medi
 
 ### Balanced warm workers
 
-The workflow keeps five workers and assigns whole shard/appearance batches as follows:
+The workflow keeps three workers and assigns whole shard/appearance batches as follows:
 
-| Worker | First batch | Second batch | Third batch |
-|---|---|---|---|
-| 1 | terminal light | catalog dark | |
-| 2 | live light | live dark | |
-| 3 | media light | terminal dark | |
-| 4 | lifecycle light | media dark | settings dark |
-| 5 | catalog light | lifecycle dark | settings light |
+| Worker | First batch | Second batch | Third batch | Fourth batch |
+|---|---|---|---|---|
+| 1 | catalog light | lifecycle dark | media dark | lifecycle light |
+| 2 | terminal light | terminal dark | live dark | settings dark |
+| 3 | live light | media light | settings light | catalog dark |
 
-The assignment balances median XCTest seconds per batch. The simulator job timeout leaves room for a few retried UI tests above the balanced duration.
+The assignment balances median XCTest seconds per batch.
+
+Simulator workers run on `xcode-27-xlarge` (5 CPUs). On the 3-CPU `xcode-27` runner, the Simulator holds the load average between 250 and 700. The fixture backend's event loop then stalls for up to a minute, and UI tests that wait on the backend time out. On the 5-CPU runner, the same batches record no stalls longer than one second and finish in about 55% of the time. Pull request #604 holds the measurements. The simulator job timeout leaves room for a few retried UI tests above the balanced duration.
 
 `ci-workers.ts` filters these assignments for manual runs and drops empty workers. Each selected batch runs once. Whole-batch assignments preserve the existing test selections and fixture plans. Each invocation of `ci-e2e.sh` removes the app container, creates fresh fixture data, checks readiness, archives fixture logs, and records phase/resource diagnostics. The simulator remains booted between batches. Results upload after each batch. No test executes concurrently against the same fixture host.
 

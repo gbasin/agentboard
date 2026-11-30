@@ -5,13 +5,11 @@
 import { shards } from './e2e-selection'
 type Batch = readonly [typeof shards[number], 'light' | 'dark']
 const workers: readonly (readonly Batch[])[] = [
-  [['terminal', 'light'], ['catalog', 'dark']],
-  [['live', 'light'], ['live', 'dark']],
-  [['media', 'light'], ['terminal', 'dark']],
-  [['lifecycle', 'light'], ['media', 'dark'], ['settings', 'dark']],
-  [['catalog', 'light'], ['lifecycle', 'dark'], ['settings', 'light']],
+  [['catalog', 'light'], ['lifecycle', 'dark'], ['media', 'dark'], ['lifecycle', 'light']],
+  [['terminal', 'light'], ['terminal', 'dark'], ['live', 'dark'], ['settings', 'dark']],
+  [['live', 'light'], ['media', 'light'], ['settings', 'light'], ['catalog', 'dark']],
 ]
-export const batchSlots = ['first', 'second', 'third'] as const
+export const batchSlots = ['first', 'second', 'third', 'fourth'] as const
 
 export function ciWorkers(shard = 'all', appearance = 'all') {
   if (shard !== 'all' && !shards.includes(shard as typeof shards[number])) throw Error(`Unknown shard: ${shard}`)

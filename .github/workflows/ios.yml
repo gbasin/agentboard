@@ -58,10 +58,12 @@ jobs:
     needs: build
     strategy:
       fail-fast: false
-      max-parallel: 5
-      # Keep five warm simulators; balance measured appearance batches across them.
+      max-parallel: 3
+      # Keep three warm simulators; balance measured appearance batches across them.
       matrix: ${{ fromJSON(needs.build.outputs.workers) }}
-    runs-on: xcode-27
+    # The 3-CPU runner stalls the fixture backend for up to a minute while the
+    # Simulator runs; the 5-CPU runner does not (see ios/CI.md).
+    runs-on: xcode-27-xlarge
     # Covers the balanced batches plus a few retried UI tests.
     timeout-minutes: 60
     env:
@@ -85,6 +87,7 @@ jobs:
           "${{ matrix.firstMode }}:${{ matrix.firstShard }}"
           "${{ matrix.secondMode }}:${{ matrix.secondShard }}"
           "${{ matrix.thirdMode }}:${{ matrix.thirdShard }}"
+          "${{ matrix.fourthMode }}:${{ matrix.fourthShard }}"
       - run: brew install tmux
       - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -140,5 +143,21 @@ jobs:
           path: |
             ios/evidence/*-${{ matrix.thirdMode }}-${{ matrix.thirdShard }}.xcresult
             /tmp/ab-ios-fixture-logs/${{ matrix.thirdMode }}-${{ matrix.thirdShard }}-*/*.log
+            /tmp/ab-ios-parity/*.log
+            /tmp/ab-ios-diagnostics/**
+      - name: Fourth batch (${{ matrix.fourthMode }} ${{ matrix.fourthShard }})
+        if: ${{ !cancelled() && steps.products.outcome == 'success' && matrix.fourthShard != '' }}
+        env:
+          IOS_E2E_MODE: ${{ matrix.fourthMode }}
+          IOS_E2E_SHARD: ${{ matrix.fourthShard }}
+        run: ios/scripts/ci-e2e.sh
+      - name: Preserve fourth batch
+        if: ${{ always() && matrix.fourthShard != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: native-ios-${{ matrix.fourthMode }}-${{ matrix.fourthShard }}
+          path: |
+            ios/evidence/*-${{ matrix.fourthMode }}-${{ matrix.fourthShard }}.xcresult
+            /tmp/ab-ios-fixture-logs/${{ matrix.fourthMode }}-${{ matrix.fourthShard }}-*/*.log
             /tmp/ab-ios-parity/*.log
             /tmp/ab-ios-diagnostics/**
