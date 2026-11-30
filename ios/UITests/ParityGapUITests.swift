@@ -120,6 +120,21 @@ final class ParityGapUITests: XCTestCase {
         return settings
     }
 
+    /// The manual order the fixture has stored, read without an XCTest wait
+    /// so it can run inside a polling condition.
+    private func storedManualOrder() -> [String]? {
+        let finished = DispatchSemaphore(value: 0)
+        var order: [String]?
+        URLSession.shared.dataTask(with: URL(string: base + "/api/settings/synced")!) { data, _, _ in
+            if let data, let decoded = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                order = (decoded["settings"] as? [String: Any])?["manualSessionOrder"] as? [String]
+            }
+            finished.signal()
+        }.resume()
+        _ = finished.wait(timeout: .now() + 5)
+        return order
+    }
+
     func testManualReorderUsesNativeDragAndPersistsAfterRelaunch() {
         let app = launch("reorder")
         let first = app.buttons["session-alpha-local"]
@@ -127,36 +142,9 @@ final class ParityGapUITests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         reveal(second, in: app)
         XCTAssertLessThan(first.frame.midY, second.frame.midY)
-        app.buttons["Edit"].tap()
-        let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
-        let destination = handles.element(boundBy: 0)
-        let source = handles.element(boundBy: 1)
-        reveal(source, in: app)
-        XCTAssertTrue(source.waitForExistence(timeout: 5))
-        XCTAssertTrue(destination.isHittable, "Both reorder handles must be reachable for this drag: " + app.debugDescription)
-        // Cross the first row's midpoint and let UIKit settle the insertion before release.
-        // A center-to-center drop can stop exactly on the unchanged-order threshold.
-        // At accessibility text sizes the first row is partly under the
-        // navigation bar after revealing the second handle. Keep the drop above
-        // its midpoint but inside the list's visible content.
-        let top = app.navigationBars["Sessions"].frame.maxY + 12
-        let targetY = max(top, destination.frame.midY - first.frame.height * 0.25)
-        XCTAssertLessThan(targetY, destination.frame.midY)
-        let target = app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(.init(dx: destination.frame.midX - app.frame.minX, dy: targetY - app.frame.minY))
-        let remoteHandle = handles.matching(NSPredicate(format: "label CONTAINS %@", "Alpha remote")).firstMatch
-        let localHandle = handles.matching(NSPredicate(format: "label CONTAINS %@", "Alpha local")).firstMatch
-        let remoteFirst = { remoteHandle.exists && localHandle.exists && remoteHandle.frame.midY < localHandle.frame.midY }
-        let drag = {
-            remoteHandle.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
-                .press(forDuration: 1, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.5)
-        }
-        drag()
-        // A starved runner can deliver the synthesized drag without moving the
-        // row. Check the edit list before leaving it. The drag follows the remote
-        // row, so repeating it after a late move leaves that row first.
-        if !waitUntil(timeout: 5, remoteFirst) { drag() }
-        XCTAssertTrue(waitUntil(timeout: 5, remoteFirst), "The native drag did not move the row: " + app.debugDescription)
+        let reorder = SessionReorder(app: app, moving: "Alpha remote", anchor: "Alpha local")
+        let (moved, problem) = reorder.moveAboveAnchor { self.storedManualOrder() == ["alpha-remote-agent", "alpha-local-agent"] }
+        XCTAssertTrue(moved, problem + ": " + app.debugDescription)
         app.buttons["Done"].tap()
         XCTAssertTrue(waitUntil(timeout: 5) { second.exists && first.exists && second.frame.midY < first.frame.midY })
         capture("manual-reordered")
