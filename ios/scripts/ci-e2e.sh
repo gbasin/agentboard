@@ -111,6 +111,9 @@ for pid in "${pids[@]}"; do
     exit 1
   fi
 done
+if [ "${IOS_E2E_WAIT_FOR_LOAD:-0}" = 1 ]; then
+  ci_phase load-settled wait_load_settled "${IOS_E2E_LOAD_THRESHOLD:-25}" "${IOS_E2E_LOAD_WAIT_SECONDS:-900}"
+fi
 if needs backend; then ci_phase backend-pre-tests wait_backend_ready "$backend_pid" 180; fi
 ci_phase tests ./ios/scripts/test-e2e.sh "$udid" "$mode" "$shard"
 if needs files; then ci_phase files-export-verify bash ios/scripts/verify-file-export.sh "$udid" "$fixture_root/export-expected.pdf"; fi
