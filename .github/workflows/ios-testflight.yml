@@ -67,7 +67,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: .bun-version
-      - run: brew install xcodegen
+      - run: scripts/brew-install.sh xcodegen
       - run: bun install --frozen-lockfile
       - name: Check publishing logic
         run: bun test ./ios/scripts/release-metadata.test.ts ./ios/scripts/testflight-status.test.ts ./ios/scripts/app-store-connect.test.ts
