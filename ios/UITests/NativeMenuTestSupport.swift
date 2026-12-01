@@ -75,6 +75,26 @@ extension XCUIApplication {
         XCTFail("Menu action is unreachable: \(title)", file: file, line: line)
     }
 
+    /// Tap a submenu row and wait for `item`, one of the rows it reveals. UIKit
+    /// expands a submenu in place. On a loaded runner the popup can swallow the
+    /// tap: it stays open with the row collapsed and none of the submenu's rows
+    /// present. Tap again only in that state. A tap on an expanded submenu's
+    /// header would collapse it, so a present `item` or a closed popup ends the loop.
+    func tapNativeSubmenu(_ title: String, revealing item: XCUIElement, attempts: Int = 3,
+                          file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<attempts {
+            tapNativeMenuAction(title, file: file, line: line)
+            if item.waitForExistence(timeout: 5) { return }
+            guard self.collectionViews.firstMatch.exists else { break }
+            if item.exists { return }
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = "submenu-tap-dropped-" + title; attachment.lifetime = .keepAlways
+            XCTContext.runActivity(named: "Submenu \(title) did not expand; tap it again") { $0.add(attachment) }
+        }
+        attachNavigationFailure("submenu-" + title)
+        XCTFail("Submenu did not expand: \(title)", file: file, line: line)
+    }
+
     /// Tap a menu anchor until its popup is presented. A tap can reach a
     /// UIButton whose menu is its primary action and still present no menu;
     /// tapNativeMenuAction would then wait for a popup nobody asked for.

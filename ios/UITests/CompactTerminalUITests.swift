@@ -191,8 +191,9 @@ final class CompactTerminalUITests: XCTestCase {
         app.tapNativeMenuAction("Insert newline")
         XCTAssertEqual((request("input")["input"] as? [String])?.last, "\n")
         app.buttons["Session actions"].tap()
-        app.tapNativeMenuAction("Switch session")
-        XCTAssertTrue(app.buttons["Alpha updated"].waitForExistence(timeout: 5), "Reopening must use current session metadata")
+        // Beta approval proves the submenu expanded; its metadata never changes.
+        app.tapNativeSubmenu("Switch session", revealing: app.buttons["Beta approval"])
+        XCTAssertTrue(app.buttons["Alpha updated"].exists, "Reopening must use current session metadata")
         capture("menu-reopened")
     }
 
