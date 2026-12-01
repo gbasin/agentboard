@@ -192,7 +192,10 @@ final class BoardConnectionTests: XCTestCase {
         board.input("hello", owner: owner)
         board.input("\u{1b}[<64;22;10M", owner: owner, scroll: true)
         board.input("line1\nline2", owner: owner, paste: true)
-        await settle()
+        // Each send is a Task that awaits the previous send, and the mock socket's
+        // async send runs off the main actor. A fixed number of main-actor yields
+        // does not bound that chain on a loaded runner, so wait for the chain.
+        await board.flushSends()
         XCTAssertEqual(sockets[1].types, ["terminal-attach", "terminal-resize", "terminal-input", "terminal-input",
                                             "tmux-cancel-copy-mode", "terminal-input", "terminal-input", "tmux-cancel-copy-mode", "terminal-paste"])
         XCTAssertEqual(sockets[1].sent.last?["data"] as? String, "line1\nline2")
