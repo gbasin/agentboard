@@ -70,7 +70,9 @@ final class MediaActivityUITests: XCTestCase {
         let row = app.buttons["session-" + id]
         XCTAssertTrue(row.waitForExistence(timeout: 15)); row.tap()
         let media = app.buttons["available-media"]
-        XCTAssertTrue(media.waitForExistence(timeout: 15)); media.tap()
+        XCTAssertTrue(media.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.tapPresentingSheet(media, sheet: app.navigationBars["Media and links"], timeout: 10),
+                      "Media sheet did not open\n" + app.debugDescription)
         let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "media-item-")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 15))
         capture("catalog")
