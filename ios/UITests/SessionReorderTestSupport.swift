@@ -3,7 +3,18 @@ import XCTest
 /// Drives the session list's native manual reorder: Edit, drag one row's
 /// reorder handle above another row, and verify the new order.
 ///
-/// Three CI failures shape this helper:
+/// The drag is a system drag session owned by the Simulator's drag daemon,
+/// druid. The Simulator stops druid when it is idle under memory pressure
+/// (launchd reports JETSAM_REASON_MEMORY_IDLE_EXIT), and the reorder drag is
+/// often the first drag on a fresh Simulator. A reorder handle asks druid for
+/// a session as soon as druid starts, before druid has connected to the app's
+/// window scene. Under CI load druid then creates the session without the
+/// scene, exits about a second later, and the drag has no effect (run
+/// 46565358157). Start druid first: holding the moving row outside Edit
+/// connects druid to the scene without a drag session, a context menu or
+/// navigation, provided that row has no context menu actions.
+///
+/// Three earlier CI failures also shape this helper:
 /// - Edit animates the reorder handles into place. Under load, a query made
 ///   during that transition can read a handle whose activation point is not
 ///   valid yet, and `isHittable` fails the test ("Failed to determine
@@ -127,6 +138,19 @@ struct SessionReorder {
         return nil
     }
 
+    /// Hold the moving row outside Edit so the app starts druid and connects
+    /// it to the window scene before the reorder handle asks for a session.
+    /// The hold does nothing visible on a row without context menu actions.
+    /// Returns false if the hold opened the session instead.
+    private func startDragDaemon() -> Bool {
+        // Hold the row's title: at accessibility sizes a point in the row's
+        // padding is not part of the row's interactive content.
+        let title = row(moving).staticTexts[moving]
+        guard title.exists else { return false }
+        title.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 1)
+        return waitUntil(timeout: 5) { app.navigationBars["Sessions"].exists && app.buttons["Edit"].exists }
+    }
+
     private func record(_ name: String) {
         XCTContext.runActivity(named: name) { activity in
             let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -141,6 +165,7 @@ struct SessionReorder {
     /// starts from rows at rest and measures the drop point again. Returns
     /// false with an explanation on failure.
     func moveAboveAnchor(attempts: Int = 3, committed: @escaping () -> Bool) -> (Bool, String) {
+        guard startDragDaemon() else { return (false, "Holding the moving row's title failed or left the session list") }
         guard var restGap = beginEditing() else { return (false, "Edit did not show settled reorder handles") }
         let stored = { moved && committed() }
         for attempt in 1...attempts {
