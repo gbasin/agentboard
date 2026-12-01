@@ -7,6 +7,10 @@ import XCTest
 /// starts, and the switch keeps its value. Tap again only when neither a new
 /// value nor a pending save shows that the previous tap arrived. A second tap
 /// after one that arrived would switch the setting back.
+///
+/// A Toggle bound to a device-local `@AppStorage` key needs the same guard. It
+/// never shows "Saving…": the value changes in the main-actor turn that handles
+/// the touch, so a tap that arrived has changed the value before the tap returns.
 extension XCUIApplication {
     func toggleSyncedSetting(_ toggle: XCUIElement, attempts: Int = 3) -> Bool {
         let before = toggle.value as? String

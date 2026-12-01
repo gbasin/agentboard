@@ -70,6 +70,34 @@ final class NativeParityUITests: XCTestCase {
     private func tap(_ title: String, in app: XCUIApplication, preferUp: Bool = false) {
         let button = app.buttons[title]; reveal(button, in: app, preferUp: preferUp); button.tap()
     }
+    /// SavedDetailView's pin button sends a PATCH, disables itself and shows
+    /// "Waiting for server…" until the reload relabels it. On a starved runner the
+    /// app can drop the synthesized tap: no request starts and the label stays.
+    /// Retap only while the button still shows `title`, is enabled and no request
+    /// is pending. A second tap after one that arrived would undo the change.
+    private func togglePin(from title: String, to next: String, in app: XCUIApplication) {
+        let control = app.buttons.matching(NSPredicate(format: "label IN %@", ["Pin", "Unpin"])).firstMatch
+        let waiting = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Waiting for server…")).firstMatch
+        func arrived() -> Bool { waiting.exists || (control.exists && (control.label == next || !control.isEnabled)) }
+        for attempt in 0..<3 {
+            reveal(control, in: app, preferUp: attempt > 0)
+            XCTAssertEqual(control.label, title)
+            control.tap()
+            var landed = waitUntil(timeout: 5, arrived)
+            // The list can scroll the row away; find it again before judging the tap.
+            if !landed { reveal(control, in: app, preferUp: true); landed = arrived() }
+            if landed {
+                reveal(control, in: app, preferUp: true)
+                XCTAssertTrue(waitUntil(timeout: 15) { !waiting.exists && control.exists && control.label == next && control.isEnabled },
+                              "\(title) did not become \(next)")
+                return
+            }
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = "pin-tap-dropped"; attachment.lifetime = .keepAlways
+            XCTContext.runActivity(named: "\(title) tap started no request; tap again") { $0.add(attachment) }
+        }
+        XCTFail("\(title) tap never reached the app")
+    }
     private func tapSessionAction(_ title: String, in app: XCUIApplication) {
         app.openNativeMenu(app.buttons["Session actions"])
         app.tapNativeMenuAction(title)
@@ -139,8 +167,8 @@ final class NativeParityUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Resume session"].waitForExistence(timeout: 5))
         capture("saved-detail-top")
         XCTAssertFalse(app.buttons["Archive session"].exists, "Archived sessions must not offer Archive again")
-        tap("Pin", in: app)
-        tap("Unpin", in: app)
+        togglePin(from: "Pin", to: "Unpin", in: app)
+        togglePin(from: "Unpin", to: "Pin", in: app)
         capture("saved-detail")
         tap("parity-saved-transcript", in: app)
         XCTAssertTrue(app.navigationBars["Transcript"].waitForExistence(timeout: 5))
@@ -406,8 +434,7 @@ final class NativeParityUITests: XCTestCase {
             let setting = app.switches[title]
             XCTAssertTrue(setting.waitForExistence(timeout: 5))
             let before = setting.value as? String
-            setting.coordinate(withNormalizedOffset: .init(dx: 0.9, dy: 0.5)).tap()
-            XCTAssertNotEqual(setting.value as? String, before)
+            XCTAssertTrue(app.toggleSyncedSetting(setting), "\(title) did not toggle.")
             if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
             if !app.buttons["Done"].exists { app.buttons["Close"].firstMatch.tap() }
             if app.buttons["Done"].exists { app.buttons["Done"].tap() }
@@ -415,7 +442,7 @@ final class NativeParityUITests: XCTestCase {
             XCTAssertTrue(search.waitForExistence(timeout: 5))
             replace(search, title); search.typeText("\n")
             XCTAssertNotEqual(setting.value as? String, before)
-            setting.coordinate(withNormalizedOffset: .init(dx: 0.9, dy: 0.5)).tap()
+            XCTAssertTrue(app.toggleSyncedSetting(setting), "\(title) did not toggle back.")
             XCTAssertEqual(setting.value as? String, before)
             capture(title == "Keyboard autocorrect" ? "autocorrect-setting" : "overview-setting")
             if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
