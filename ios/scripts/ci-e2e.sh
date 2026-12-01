@@ -20,7 +20,7 @@ ci_raise_priority
 # The workflow starts the boot before dependency setup and passes IOS_SIMULATOR_UDID.
 udid=$(ci_phase simulator-start ci_start_simulator)
 ci_phase simulator-ready xcrun simctl bootstatus "$udid" -b
-ci_quiet_simulator "$udid"
+ci_background_diagnosticd
 # `log show --start` reads the host's local time.
 batch_started=$(date '+%Y-%m-%d %H:%M:%S')
 fixture_root=/tmp/ab-ios-parity
