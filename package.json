@@ -99,6 +99,7 @@
     "vite-plugin-pwa": "^1.2.0"
   },
   "overrides": {
+    "cross-spawn": "^7.1.0",
     "shell-quote": "^1.10.0"
   }
 }
