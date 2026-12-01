@@ -75,15 +75,20 @@ final class ParityGapUITests: XCTestCase {
     }
     private func select(_ id: String, in app: XCUIApplication) {
         let toggle = app.switches[id]
-        let list = app.collectionViews.firstMatch
+        // The filter sheet sits above the session list, which keeps its own list
+        // and "Find a session" field in the tree. Measure against the sheet's list
+        // and its bottom search field; the board's top field never overlays it.
+        let search = app.searchFields["Find projects or hosts"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+        let list = app.collectionViews.allElementsBoundByIndex.last!
         // A switch behind the bottom search field can report hittable on iOS 26.5.
         // Scroll until the whole target is above that overlay before tapping.
+        // A tap there focuses the search field and raises the keyboard over the list.
         // The navigation bar overlays the top of the list in the same way.
         // A tap that lands on an overlay changes nothing, so check the value and
         // tap again only while the switch is still off.
         for _ in 0..<2 {
             for _ in 0..<12 {
-                let search = app.searchFields.firstMatch
                 let bottom = search.exists && search.frame.midY > app.frame.midY ? min(list.frame.maxY, search.frame.minY) : list.frame.maxY
                 let top = max(list.frame.minY, app.navigationBars.allElementsBoundByIndex.last?.frame.maxY ?? list.frame.minY)
                 if toggle.exists && toggle.isHittable && toggle.frame.minY >= top && toggle.frame.maxY < bottom { break }

@@ -304,6 +304,10 @@ final class BoardConnection: ObservableObject {
             catch { if self.generation == epoch { self.connectionFailed(error.localizedDescription) } }
         }
     }
+    /// Waits until every message enqueued so far has reached the socket or been
+    /// dropped by a reconnect. Each send awaits the one before it, so the newest
+    /// send finishes last.
+    func flushSends() async { await sender?.value }
     private func connectionFailed(_ reason: String) {
         stopSocket()
         state = .retrying(reason)
