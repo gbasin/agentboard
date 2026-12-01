@@ -92,8 +92,9 @@ final class NativeParityUITests: XCTestCase {
         replace(field, name); field.typeText("\n")
         let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
         reveal(row, in: app)
-        XCTAssertTrue(row.waitForExistence(timeout: 10)); XCTAssertTrue(row.isHittable); row.tap()
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(row.waitForExistence(timeout: 10)); XCTAssertTrue(row.isHittable)
+        let id = String(row.identifier.dropFirst("session-".count))
+        XCTAssertTrue(app.tapSessionRowControl(row, session: id, opening: app.webViews.firstMatch, timeout: 10))
         XCTAssertTrue(app.waitForTerminalInput(), app.debugDescription)
     }
     func testDirectoryBrowserPresetAndDuplicate() {
@@ -272,6 +273,12 @@ final class NativeParityUITests: XCTestCase {
         let add = app.buttons["Add"]
         XCTAssertTrue(add.waitForExistence(timeout: 3), app.debugDescription)
         add.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        // PhotosUI keeps its remote sheet up while it loads the selection, and the
+        // review sheet can show confirm-attachments underneath it first. Indexed
+        // queries such as reveal's navigation bars fail while that remote tree
+        // closes. Do not continue until the picker grid has gone.
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: photo)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 30), .completed, "Photo picker did not close after Add")
     }
 
     func testFilePickerUploadAndInsert() {
@@ -358,8 +365,7 @@ final class NativeParityUITests: XCTestCase {
         let toggle = app.switches["Session ID prefix"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         let before = toggle.value as? String
-        toggle.coordinate(withNormalizedOffset: .init(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { toggle.value as? String != before }, "Session ID prefix did not toggle.")
+        XCTAssertTrue(app.toggleSyncedSetting(toggle), "Session ID prefix did not toggle.")
         if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         else { app.buttons["Close"].firstMatch.tap() }
