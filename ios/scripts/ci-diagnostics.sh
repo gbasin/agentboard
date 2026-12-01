@@ -59,6 +59,9 @@ ci_capture_drag_log() {
   xcrun simctl spawn "$1" log show --start "$2" --style compact \
     --predicate 'process == "druid" OR subsystem == "com.apple.DragUI" OR ((process == "runningboardd" OR process == "launchd_sim") AND eventMessage CONTAINS "druid") OR (process == "AgentboardSpike" AND category == "Dragging")' \
     > "$CI_DIAGNOSTICS_PATH/drag-ui.log" 2>&1 || true
+  # launchd keeps the daemon's last exit reason, such as a memory idle exit.
+  xcrun simctl spawn "$1" launchctl print "user/$(id -u)/com.apple.DragUI.druid" \
+    > "$CI_DIAGNOSTICS_PATH/druid-launchd.txt" 2>&1 || true
   find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -name 'druid*' -newer "$CI_DIAGNOSTICS_PATH/environment.txt" \
     -exec cp {} "$CI_DIAGNOSTICS_PATH/" \; 2>/dev/null || true
 }
