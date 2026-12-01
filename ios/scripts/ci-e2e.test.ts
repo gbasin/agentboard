@@ -48,7 +48,7 @@ for (const scenario of [
       writeFileSync(join(scripts, 'ci-simulator.sh'), readFileSync(new URL('./ci-simulator.sh', import.meta.url), 'utf8'))
       writeFileSync(join(scripts, 'ci-priority.sh'), readFileSync(new URL('./ci-priority.sh', import.meta.url), 'utf8'))
       writeFileSync(join(scripts, 'ci-readiness.sh'), readFileSync(new URL('./ci-readiness.sh', import.meta.url), 'utf8'))
-      writeFileSync(join(scripts, 'ci-diagnostics.sh'), 'ci_diagnostics_start() { :; }; ci_diagnostics_stop() { echo stopped >> "$CALL_LOG"; }; ci_phase() { echo "phase $1" >> "$CALL_LOG"; shift; "$@"; }\n')
+      writeFileSync(join(scripts, 'ci-diagnostics.sh'), 'ci_diagnostics_start() { :; }; ci_capture_drag_log() { echo "drag-log $1" >> "$CALL_LOG"; }; ci_diagnostics_stop() { echo stopped >> "$CALL_LOG"; }; ci_phase() { echo "phase $1" >> "$CALL_LOG"; shift; "$@"; }\n')
       writeFileSync(join(scripts, 'test-e2e.sh'), '#!/bin/bash\necho tests >> "$CALL_LOG"\nif [ -f "$TMUX_TMPDIR/export-expected.pdf" ] && [ -d "$APP_DATA/File Provider Storage/Agentboard E2E Exports" ]; then cp "$TMUX_TMPDIR/export-expected.pdf" "$APP_DATA/File Provider Storage/Agentboard E2E Exports/Document.pdf"; fi\n' + (exportFailure ? 'printf corrupt > "$APP_DATA/File Provider Storage/Agentboard E2E Exports/Document.pdf"\n' : '') + 'exit ' + testStatus + '\n', { mode: 0o755 })
       const stub = (name: string, body: string) => writeFileSync(join(bin, name), '#!/bin/bash\necho "' + name + ' $*" >> "$CALL_LOG"\n' + body, { mode: 0o755 })
       stub('bun', `case "$1" in
@@ -113,6 +113,8 @@ for (const scenario of [
       }
       expect(calls.includes('phase files-export-verify')).toBe(plan.includes('files') && testStatus === 0)
       expect(calls).toContain('\ntests\n'); expect(calls).toContain('stopped\n')
+      // The drag log is read after tests, from the batch's Simulator.
+      expect(calls.indexOf(`drag-log ${udidOverride || 'mock-udid'}`)).toBeGreaterThan(calls.indexOf('\ntests\n'))
       expect(calls).toContain(`tmux -S ${root}/fixtures/tmux-`)
       expect(readdirSync(join(root, 'archive'))).toHaveLength(archiveFailure ? 0 : 1)
     } finally { rmSync(root, { recursive: true, force: true }) }

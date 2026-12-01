@@ -48,6 +48,17 @@ ci_diagnostics_stop() {
   return 0
 }
 
+# Native List reorder runs as a system drag session owned by the Simulator's
+# druid daemon. A slow or wedged session leaves the drag without effect, and
+# only druid's log shows it. On Xcode 27.2 the Simulator rejects the
+# system-wide level change in ci_quiet_simulator, so the log stays available.
+ci_capture_drag_log() {
+  [ -n "${CI_DIAGNOSTICS_PATH:-}" ] || return 0
+  xcrun simctl spawn "$1" log show --start "$2" --style compact \
+    --predicate 'process == "druid" OR subsystem == "com.apple.DragUI" OR (process == "AgentboardSpike" AND category == "Dragging")' \
+    > "$CI_DIAGNOSTICS_PATH/drag-ui.log" 2>&1 || true
+}
+
 ci_phase() (
   set -e
   # The EXIT trap records failures without wrapping the command in an if, which

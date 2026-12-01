@@ -21,6 +21,8 @@ ci_raise_priority
 udid=$(ci_phase simulator-start ci_start_simulator)
 ci_phase simulator-ready xcrun simctl bootstatus "$udid" -b
 ci_quiet_simulator "$udid"
+# `log show --start` reads the host's local time.
+batch_started=$(date '+%Y-%m-%d %H:%M:%S')
 fixture_root=/tmp/ab-ios-parity
 fixture_archive="/tmp/ab-ios-fixture-logs/$mode-$shard-$$"
 mkdir "$fixture_root"
@@ -42,6 +44,7 @@ cleanup() {
   done || true
   for pid in "${pids[@]}" ${photos_pid:-}; do wait "$pid" 2>/dev/null || true; done
   mkdir -p /tmp/ab-ios-fixture-logs && mv "$fixture_root" "$fixture_archive" || archive_status=$?
+  ci_capture_drag_log "$udid" "$batch_started"
   ci_diagnostics_stop
   if [ "$status" -ne 0 ]; then return "$status"; fi
   return "$archive_status"
