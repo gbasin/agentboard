@@ -188,15 +188,16 @@ jobs:
       # tmux for the tests, a compiler for node-pty (see below), unzip for
       # setup-bun, and the process tools that the server and the tests run.
       # This is the only apt step of the job, and it normally takes 11 to 16
-      # seconds. The image points apt at archive.ubuntu.com, which can stall
-      # or fail index downloads from hosted runners; switch to the Azure
-      # mirror that the runner images use, and let apt retry each download.
+      # seconds. The image points apt at archive.ubuntu.com and
+      # security.ubuntu.com, which can stall or fail index downloads from
+      # hosted runners; switch both to the Azure mirror that the runner images
+      # use, and let apt retry each download.
       # The limit still makes a broken mirror fail in minutes.
       - name: Install tmux and build tools
         timeout-minutes: 5
         run: |
           for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; do
-            if [ -f "$f" ]; then sed -i 's|http://archive.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|g' "$f"; fi
+            if [ -f "$f" ]; then sed -i -E 's#http://(archive|security)\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' "$f"; fi
           done
           grep -rh '^URIs:\|^deb ' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null || true
           apt_opts='-o Acquire::Retries=3 -o Acquire::http::Timeout=30'
