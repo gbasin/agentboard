@@ -43,7 +43,7 @@ jobs:
           matrix=$(bun ios/scripts/ci-workers.ts "$SHARD" "$APPEARANCE")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
       - name: Verify shard coverage and publishing logic
-        run: bun test ./ios/scripts/terminal-scroll.test.ts ./ios/scripts/e2e-selection.test.ts ./ios/scripts/ci-diagnostics.test.ts ./ios/scripts/ci-e2e.test.ts ./ios/scripts/ci-workers.test.ts ./ios/scripts/ci-load-gate.test.ts ./ios/scripts/ci-prime-photos.test.ts ./ios/scripts/parity-media-ready.test.ts ./ios/scripts/tmux-ready.test.ts ./ios/scripts/release-metadata.test.ts ./ios/scripts/testflight-status.test.ts ./ios/scripts/app-store-connect.test.ts
+        run: bun test ./ios/scripts/terminal-scroll.test.ts ./ios/scripts/e2e-selection.test.ts ./ios/scripts/ci-diagnostics.test.ts ./ios/scripts/ci-e2e.test.ts ./ios/scripts/ci-workers.test.ts ./ios/scripts/ci-load-gate.test.ts ./ios/scripts/ci-retry-summary.test.ts ./ios/scripts/ci-prime-photos.test.ts ./ios/scripts/parity-media-ready.test.ts ./ios/scripts/tmux-ready.test.ts ./ios/scripts/release-metadata.test.ts ./ios/scripts/testflight-status.test.ts ./ios/scripts/app-store-connect.test.ts
       - name: Build test products once
         run: ios/scripts/build-for-testing.sh
       - name: Archive test products with executable permissions and symlinks
@@ -146,3 +146,7 @@ jobs:
             /tmp/ab-ios-fixture-logs/${{ matrix.thirdMode }}-${{ matrix.thirdShard }}-*/*.log
             /tmp/ab-ios-parity/*.log
             /tmp/ab-ios-diagnostics/**
+      # A retried test passes the job, so list retries on green runs too.
+      - name: Summarize retried tests
+        if: ${{ always() }}
+        run: bun ios/scripts/ci-retry-summary.ts ios/evidence/*.xcresult

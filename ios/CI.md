@@ -96,6 +96,10 @@ The 3-CPU hosted runner's load average reaches 250–700 for about the first 25 
 
 The app under test runs inside the Simulator, so the fixture priority does not help it. In a worker's first batch, the workflow sets `IOS_E2E_WAIT_FOR_LOAD=1`. `ci-e2e.sh` starts the backend, fixtures, seeding and app install at once, then holds the tests until the 1-minute load average drops below 25 (`IOS_E2E_LOAD_THRESHOLD`). After 15 minutes (`IOS_E2E_LOAD_WAIT_SECONDS`) it starts the tests anyway. Later batches start after the load has settled and do not wait. The load usually falls to 10–15 at about 25 minutes of runner uptime.
 
+### Retried tests
+
+`xcodebuild` retries each failed test once, so a test that fails and then passes leaves the job green. After the last batch, each simulator job runs `ci-retry-summary.ts` on its result bundles. The job summary gets a "Retried tests" table with the batch, test, outcome and first failure message. Each retried test also gets a warning annotation titled "Retried iOS test". Fix a test that is retried across several runs. A test retried once is most likely a tap that the loaded runner dropped.
+
 ### Cold Simulator startup readiness
 
 Run 42662550144 failed before terminal/media tests: `tmux -V` exceeded the
