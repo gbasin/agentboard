@@ -148,8 +148,7 @@ final class CompactTerminalUITests: XCTestCase {
         XCTAssertTrue(app.buttons["session-alpha-local"].waitForExistence(timeout: 15))
         app.buttons["session-alpha-local"].tap()
         XCTAssertTrue(app.waitForTerminalInput())
-        app.buttons["Session actions"].tap()
-        XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 5))
+        app.openNativeMenu(app.buttons["Session actions"])
         let menu = app.collectionViews.allElementsBoundByIndex.last!
         // Pan within the clipped popup, without XCTest auto-scrolling to a row.
         let origin = app.coordinate(withNormalizedOffset: .zero)
@@ -190,9 +189,12 @@ final class CompactTerminalUITests: XCTestCase {
         capture("menu-after-output")
         app.tapNativeMenuAction("Insert newline")
         XCTAssertEqual((request("input")["input"] as? [String])?.last, "\n")
-        app.buttons["Session actions"].tap()
-        app.tapNativeMenuAction("Switch session")
-        XCTAssertTrue(app.buttons["Alpha updated"].waitForExistence(timeout: 5), "Reopening must use current session metadata")
+        // openNativeMenu returns early while a popup exists. Let the old one close.
+        XCTAssertTrue(app.collectionViews.firstMatch.waitForNonExistence(timeout: 5))
+        app.openNativeMenu(app.buttons["Session actions"])
+        // Beta approval proves the submenu expanded; its metadata never changes.
+        app.tapNativeSubmenu("Switch session", revealing: app.buttons["Beta approval"])
+        XCTAssertTrue(app.buttons["Alpha updated"].exists, "Reopening must use current session metadata")
         capture("menu-reopened")
     }
 
