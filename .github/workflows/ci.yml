@@ -193,6 +193,21 @@ jobs:
       # hosted runners; switch both to the Azure mirror that the runner images
       # use, and let apt retry each download.
       # The limit still makes a broken mirror fail in minutes.
+      # The mirror sometimes serves the 80 MB of packages at about 200 KB/s, which
+      # exceeds the limit (pull request #642). The job keeps the downloaded
+      # packages in the Actions cache; apt then fetches only the indexes and any
+      # package that changed. The key changes each ISO week, so the cache follows
+      # Ubuntu updates.
+      - name: Pick the apt cache week
+        id: apt-week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: /var/cache/apt/archives/*.deb
+          key: apt-debs-noble-${{ steps.apt-week.outputs.week }}
+          restore-keys: apt-debs-noble-
+
       - name: Install tmux and build tools
         timeout-minutes: 5
         run: |
@@ -200,6 +215,8 @@ jobs:
             if [ -f "$f" ]; then sed -i -E 's#http://(archive|security)\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' "$f"; fi
           done
           grep -rh '^URIs:\|^deb ' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null || true
+          # The Ubuntu image deletes downloaded packages after each install.
+          rm -f /etc/apt/apt.conf.d/docker-clean
           apt_opts='-o Acquire::Retries=3 -o Acquire::http::Timeout=30'
           apt-get $apt_opts update
           apt-get $apt_opts install -y --no-install-recommends \
