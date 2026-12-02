@@ -50,10 +50,9 @@ ci_diagnostics_stop() {
 
 # Native List reorder runs as a system drag session owned by the Simulator's
 # druid daemon. When druid exits during a session the drag has no effect, and
-# only the Simulator log and crash reports show it. On Xcode 27.2 the
-# Simulator rejects the system-wide level change in ci_quiet_simulator, so the
-# log stays available. Keep druid's own log, launchd and runningboard reports
-# of its exits, the app's drag log, and any druid crash report.
+# only the Simulator log and crash reports show it. Keep druid's own log,
+# launchd and runningboard reports of its exits, the app's drag log, and any
+# druid crash report.
 ci_capture_drag_log() {
   [ -n "${CI_DIAGNOSTICS_PATH:-}" ] || return 0
   xcrun simctl spawn "$1" log show --start "$2" --style compact \
