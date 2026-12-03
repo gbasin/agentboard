@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.49.1](https://github.com/gbasin/agentboard/compare/v0.49.0...v0.49.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** override cross-spawn to 7.1.x for GHSA-ghv9-86vm-4v8m ([#638](https://github.com/gbasin/agentboard/issues/638)) ([c4b2638](https://github.com/gbasin/agentboard/commit/c4b2638ee61d03a6e47655c2d42e01dc7a1416ee))
+
 ## [0.49.0](https://github.com/gbasin/agentboard/compare/v0.48.3...v0.49.0) (2026-11-29)
 
 
