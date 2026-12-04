@@ -167,4 +167,19 @@ describe('detectsPermissionPrompt', () => {
 
     expect(detectsPermissionPrompt(content)).toBe(false)
   })
+
+  test('matches a tall Antigravity card when only the footer is in view', () => {
+    const content = [
+      ...Array.from({ length: 9 }, (_, index) => `  option detail line ${index}`),
+      '  ↑/↓ Navigate · enter Confirm',
+    ].join('\n')
+
+    expect(detectsPermissionPrompt(content)).toBe(true)
+  })
+
+  test('does not treat a Claude Code footer alone as an Antigravity card', () => {
+    const content = ['some output', '↑/↓ to navigate'].join('\n')
+
+    expect(detectsPermissionPrompt(content)).toBe(false)
+  })
 })
