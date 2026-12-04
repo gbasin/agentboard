@@ -95,4 +95,76 @@ describe('detectsPermissionPrompt', () => {
 
     expect(detectsPermissionPrompt(content)).toBe(true)
   })
+
+  // Captured from Antigravity CLI 1.5.24 panes.
+  test('matches Antigravity ask_question card', () => {
+    const content = [
+      '? Q3: what sequence should the checklist follow?',
+      '',
+      'Question',
+      '─'.repeat(60),
+      '',
+      'Question 1/1: Q3: what sequence should the checklist follow?',
+      '',
+      '> 1. (Recommended) Momentum first, soft check last (P3)',
+      '  2. Soft check first (P2)',
+      '  3. Any order inside Get pre-approved',
+      '  4. Write-in...',
+      '',
+      '  ↑/↓ Navigate · enter Select · esc Skip',
+      'esc to cancel                                        auto',
+    ].join('\n')
+
+    expect(detectsPermissionPrompt(content)).toBe(true)
+  })
+
+  test('matches Antigravity multi-select question card', () => {
+    const content = [
+      'Question 2/2: Pick fruits:',
+      '',
+      '> 1. [ ] apple',
+      '  2. [ ] pear',
+      '  3. Write-in...',
+      '',
+      '  ↑/↓ Navigate · ← Back · space Toggle · enter Submit All · esc Skip',
+      'esc to cancel                        accept-edits · Orchestrator',
+    ].join('\n')
+
+    expect(detectsPermissionPrompt(content)).toBe(true)
+  })
+
+  test('matches Antigravity command approval card', () => {
+    const content = [
+      'Requesting permission for:',
+      '   curl -sS https://example.com',
+      '',
+      'Run this command?',
+      '> 1. Yes, run command',
+      "  2. Yes, and always allow in this conversation for commands that start with 'curl'",
+      '  3. No, cancel',
+      '',
+      '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command',
+      'esc to cancel                        accept-edits · Orchestrator',
+    ].join('\n')
+
+    expect(detectsPermissionPrompt(content)).toBe(true)
+  })
+
+  test('ignores an answered Antigravity question', () => {
+    const content = [
+      '? Pick a color:',
+      '> red',
+      '? Pick fruits:',
+      '> apple',
+      '',
+      '  Your answers:',
+      '  • Color: red',
+      '─'.repeat(60),
+      '>',
+      '─'.repeat(60),
+      '? for shortcuts                      accept-edits · Orchestrator',
+    ].join('\n')
+
+    expect(detectsPermissionPrompt(content)).toBe(false)
+  })
 })

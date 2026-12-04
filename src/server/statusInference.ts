@@ -10,7 +10,7 @@ import {
   TMUX_UI_GLYPH_PATTERN,
 } from './terminal/tmuxText'
 
-// Permission prompt patterns for Claude Code and Codex CLI
+// Permission prompt patterns for Claude Code, Codex, Antigravity, and Devin CLIs
 export const PERMISSION_PATTERNS: RegExp[] = [
   // Claude Code: numbered selection menu with navigation hint (AskUserQuestion)
   /❯\s*\d+\.\s+\S+[\s\S]*?Esc to cancel/,
@@ -33,6 +33,10 @@ export const PERMISSION_PATTERNS: RegExp[] = [
   /approve\s+this\s+(command|change|action)/i,
   // Generic: "allow" / "deny" choice pattern
   /\[allow\].*\[deny\]/i,
+  // Antigravity CLI: footer of every interactive card (ask_question, command
+  // approval, workspace trust). It renders only while the card waits for input;
+  // an answered question collapses into "? <question>" / "> <answer>" lines.
+  /↑\/↓ Navigate ·/,
   // Antigravity CLI workspace trust prompt
   /Yes, I trust this folder[\s\S]*?No, exit/i,
   // Devin CLI: approval menu options
