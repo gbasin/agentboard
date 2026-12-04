@@ -229,7 +229,7 @@ Every refresh captures the visible pane (`capture-pane -p -J`, trailing blank li
 
 1. First observation with no permission prompt: `waiting`.
 2. Content changed: `working`. Working wins over a permission prompt. With unchanged dimensions any difference counts. After a resize, both captures are normalised (last 20 lines, ANSI, decorative lines, timers and UI glyphs stripped) and compared as sets of unique tokens: with fewer than 8 tokens in the larger set, any difference counts; otherwise the content changed when the shared tokens are under 90% of the smaller set. A pure reflow therefore does not count.
-3. A permission prompt in the last 10 lines after trailing blank lines are dropped (blank lines inside those 10 count) (`PERMISSION_PATTERNS`, covering Claude Code, Codex, Devin, and generic `[y/n]` prompts): `permission`.
+3. A permission prompt in the last 10 lines after trailing blank lines are dropped (blank lines inside those 10 count) (`PERMISSION_PATTERNS`, covering Claude Code, Codex, Antigravity, Devin, and generic `[y/n]` prompts): `permission`.
 4. Content changed within the working grace period (`AGENTBOARD_WORKING_GRACE_MS`, 4000 ms): `working`. This absorbs an agent's short pauses.
 5. Otherwise `waiting`.
 
