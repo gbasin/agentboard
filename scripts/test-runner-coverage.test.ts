@@ -14,6 +14,7 @@ describe('coverage args', () => {
   test('detects --coverage', () => {
     expect(coverageEnabled(['--coverage', '--coverage-reporter=lcov'])).toBe(true)
     expect(coverageEnabled(['--coverage=true'])).toBe(true)
+    expect(coverageEnabled(['--coverage=false'])).toBe(false)
     expect(coverageEnabled(['--bail'])).toBe(false)
   })
 
@@ -48,6 +49,21 @@ describe('mergeLcov', () => {
         'TN:', 'SF:src/b.ts', 'FNF:0', 'FNH:0', 'DA:4,0', 'LF:1', 'LH:0', 'end_of_record',
       ].join('\n') + '\n'
     )
+  })
+
+  test('takes the union of lines when parts report different line sets', () => {
+    // Bun reports only the lines a process saw, so parts disagree on a file's lines.
+    const first = ['SF:src/c.ts', 'FNF:1', 'FNH:0', 'DA:1,0', 'end_of_record'].join('\n')
+    const second = ['SF:src/c.ts', 'FNF:3', 'FNH:2', 'DA:5,2', 'end_of_record'].join('\n')
+    expect(mergeLcov([first, second])).toBe(
+      ['TN:', 'SF:src/c.ts', 'FNF:3', 'FNH:2', 'DA:1,0', 'DA:5,2', 'LF:2', 'LH:1', 'end_of_record'].join('\n') + '\n'
+    )
+  })
+
+  test('never reports more functions hit than found', () => {
+    const first = ['SF:src/d.ts', 'FNF:1', 'FNH:1', 'end_of_record'].join('\n')
+    const second = ['SF:src/d.ts', 'FNF:0', 'FNH:0', 'end_of_record'].join('\n')
+    expect(mergeLcov([first, second])).toContain('FNF:1\nFNH:1\n')
   })
 
   test('returns an empty report for no input', () => {

@@ -285,11 +285,13 @@ async function main() {
         await runCommand(testFileLabel(file), ['bun', 'test', ...passthroughArgs, file], env)
       }
     }
+  } finally {
+    // Merge even when the runner throws, so a stale lcov.info from an earlier
+    // run never sits next to this run's parts.
     if (collectCoverage) {
       const parts = writeMergedLcov(coverageDir, coveragePartsDir)
       console.log(`[test-runner] merged ${parts} coverage reports into ${path.join(coverageDir, 'lcov.info')}`)
     }
-  } finally {
     // Close only windows on the socket created by this invocation. Never target
     // a default server or rely on the caller's TMUX environment during cleanup.
     const socket = path.join(socketRoot, `tmux-${os.userInfo().uid}`, 'default')

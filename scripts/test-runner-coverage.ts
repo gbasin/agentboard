@@ -11,7 +11,9 @@ import path from 'node:path'
 const DEFAULT_COVERAGE_DIR = 'coverage'
 
 export function coverageEnabled(args: string[]): boolean {
-  return args.some((arg) => arg === '--coverage' || arg.startsWith('--coverage='))
+  return args.some(
+    (arg) => arg === '--coverage' || (arg.startsWith('--coverage=') && arg !== '--coverage=false')
+  )
 }
 
 /** The coverage directory the caller asked for, `coverage` by default. */
