@@ -8,6 +8,12 @@
 // runs exhausted the system's ptys this way. So: record the server's children
 // first, kill the server, then SIGKILL whatever of them is left.
 //
+// Every teardown of a private tmux server goes through reapPrivateTmuxServer
+// (tmuxTeardownConvention.test.ts enforces it). Once the server is gone its
+// orphans cannot be told apart from a user's own shells, so nothing may guess
+// at them later: a process is killed only if it was recorded as a child of
+// this server and still has the start time it had then.
+//
 // Every tmux call here uses an explicit -S socket inside an e2e temp dir with
 // TMUX removed from the environment, so it can never reach a live server.
 
@@ -39,15 +45,24 @@ export function socketPath(dir: string): string {
   return join(dir, `tmux-${process.getuid?.() ?? 0}`, 'default')
 }
 
-function childPids(parentPid: number): number[] {
-  const result = spawnSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf-8' })
-  if (result.status !== 0) return []
-  const pids: number[] = []
+/** pid → start time (`ps lstart`) of each child of parentPid. */
+function childProcesses(parentPid: number): Map<number, string> {
+  const children = new Map<number, string>()
+  const result = spawnSync('ps', ['-axo', 'pid=,ppid=,lstart='], { encoding: 'utf-8' })
+  if (result.status !== 0) return children
   for (const line of result.stdout.split('\n')) {
-    const [pid, ppid] = line.trim().split(/\s+/).map(Number)
-    if (ppid === parentPid && Number.isInteger(pid) && pid > 0) pids.push(pid)
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S.*?)\s*$/.exec(line)
+    if (!match) continue
+    const pid = Number(match[1])
+    if (Number(match[2]) === parentPid && pid > 1) children.set(pid, match[3] ?? '')
   }
-  return pids
+  return children
+}
+
+/** The start time of a live process, or null. With the pid, it names one process. */
+function startTime(pid: number): string | null {
+  const result = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf-8' })
+  return result.status === 0 ? result.stdout.trim() || null : null
 }
 
 function signal(pid: number, sig: NodeJS.Signals): void {
@@ -79,18 +94,21 @@ const HANGUP_GRACE_MS = 1000
  * kill-server on the private socket, then SIGKILL every process the server
  * had started (and each one's process group: pane processes lead their own)
  * that is still alive after a short grace period. Returns how many that was.
+ * A pid whose start time changed was reused by another process and is left.
  */
 export function reapPrivateTmuxServer(socket: string): number {
   if (!existsSync(socket)) return 0
   const serverPid = Number.parseInt(tmux(socket, ['display-message', '-p', '#{pid}']) ?? '', 10)
-  const children = Number.isInteger(serverPid) && serverPid > 0 ? childPids(serverPid) : []
+  const children =
+    Number.isInteger(serverPid) && serverPid > 1 ? childProcesses(serverPid) : new Map<number, string>()
   tmux(socket, ['kill-server'])
   const deadline = Date.now() + HANGUP_GRACE_MS
-  let alive = children.filter(isAlive)
+  let alive = [...children.keys()].filter(isAlive)
   while (alive.length > 0 && Date.now() < deadline) {
     sleepSync(50)
     alive = alive.filter(isAlive)
   }
+  alive = alive.filter((pid) => startTime(pid) === children.get(pid))
   for (const pid of alive) {
     signal(-pid, 'SIGKILL')
     signal(pid, 'SIGKILL')

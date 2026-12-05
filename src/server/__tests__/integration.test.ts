@@ -1,3 +1,4 @@
+import { reapPrivateTmuxServer } from '../../../tests/e2e/tmuxReap'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -77,21 +78,11 @@ if (!tmuxAvailable || !localhostBindable) {
 
       if (tmuxTmpDir) {
         try {
-          Bun.spawnSync(['tmux', 'kill-session', '-t', sessionName], {
-            stdout: 'ignore',
-            stderr: 'ignore',
-            env: privateTmuxEnv(tmuxTmpDir),
-          })
           // -S pins the private socket explicitly: tmux resolves $TMUX before
           // TMUX_TMPDIR, so a leaked TMUX here would kill the LIVE server.
-          Bun.spawnSync(
-            ['tmux', '-S', privateTmuxSocket(tmuxTmpDir), 'kill-server'],
-            {
-              stdout: 'ignore',
-              stderr: 'ignore',
-              env: privateTmuxEnv(tmuxTmpDir),
-            }
-          )
+          // No kill-session first: the server would exit with its last
+          // session, orphaning stuck login shells before they are recorded.
+          reapPrivateTmuxServer(privateTmuxSocket(tmuxTmpDir))
         } catch {
           // ignore cleanup errors
         }
