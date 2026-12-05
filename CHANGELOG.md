@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.49.2](https://github.com/gbasin/agentboard/compare/v0.49.1...v0.49.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* detect Antigravity CLI question and approval cards as permission ([#643](https://github.com/gbasin/agentboard/issues/643)) ([1f78a3e](https://github.com/gbasin/agentboard/commit/1f78a3efbf0cedbd188323c0dbb07ee1d35eb9f8))
+* **test:** merge per-process lcov reports instead of keeping the last one ([#644](https://github.com/gbasin/agentboard/issues/644)) ([e002caf](https://github.com/gbasin/agentboard/commit/e002caf1950b18a4d323e6b7a66bf27a5833b9eb))
+* **test:** reap tmux children when tests and scripts kill a private server ([#646](https://github.com/gbasin/agentboard/issues/646)) ([975c054](https://github.com/gbasin/agentboard/commit/975c05469d666abd30764de2b1b91683420c906c))
+
 ## [0.49.1](https://github.com/gbasin/agentboard/compare/v0.49.0...v0.49.1) (2026-12-02)
 
 
