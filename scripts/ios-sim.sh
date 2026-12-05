@@ -129,7 +129,10 @@ cmd_down() {
   if lsof -tiTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
     echo "warning: something is still listening on :$PORT" >&2
   fi
-  run_isolated tmux kill-server 2>/dev/null || true
+  # Stops the isolated tmux server and kills the login shells it would orphan
+  # (tests/e2e/tmuxReap.ts). The explicit socket never reaches the live server.
+  (cd "$REPO" && bun -e 'import { reapPrivateTmuxServer, socketPath } from "./tests/e2e/tmuxReap"
+reapPrivateTmuxServer(socketPath(process.argv.at(-1)))' "$TMPDIR_TMUX") || true
   echo "==> torn down (simulator left booted; \`$0 sim-down\` shuts it down)"
 }
 

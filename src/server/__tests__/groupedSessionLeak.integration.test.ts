@@ -16,6 +16,7 @@
  * TMUX removed from the environment, so it can never touch a live server.
  */
 
+import { reapPrivateTmuxServer } from '../../../tests/e2e/tmuxReap'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -147,19 +148,7 @@ if (!isTmuxAvailable()) {
     })
 
     afterAll(() => {
-      const children = serverPid > 1 ? serverChildren() : []
-      try {
-        tmux(['kill-server'])
-      } catch {
-        // Already gone
-      }
-      for (const pid of children) {
-        try {
-          process.kill(pid, 'SIGKILL')
-        } catch {
-          // Already exited
-        }
-      }
+      reapPrivateTmuxServer(socket)
       fs.rmSync(dir, { recursive: true, force: true })
     })
 

@@ -1,4 +1,5 @@
 /** Real crash/reboot recovery on a private tmux socket and throwaway database. */
+import { reapPrivateTmuxServer } from '../../../tests/e2e/tmuxReap'
 import { afterAll, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -133,8 +134,8 @@ afterAll(async () => {
     server.kill()
     await server.exited
   }
-  if (fs.existsSync(socket))
-    Bun.spawnSync(['tmux', '-S', socket, 'kill-server'])
+  // Reaping also kills the login shells the server would orphan.
+  reapPrivateTmuxServer(socket)
   fs.rmSync(root, { recursive: true, force: true })
 })
 
@@ -172,7 +173,8 @@ test('A/B/C survive backend crashes, tmux replacement, and repeated reopen', asy
   )
 
   await crash()
-  expect(Bun.spawnSync(['tmux', '-S', socket, 'kill-server']).exitCode).toBe(0)
+  expect(Bun.spawnSync(['tmux', '-S', socket, 'list-sessions']).exitCode).toBe(0)
+  reapPrivateTmuxServer(socket)
   await start()
   const interrupted = await eventually(
     savedSessions,
@@ -265,7 +267,7 @@ test('opt-in automatic recovery reopens interrupted runs and saves bounded termi
   await api('/settings', 'PUT', { autoResume: true, capturePreviews: true })
   const active = (await savedSessions()).filter((s) => s.state === 'running')
   await crash()
-  Bun.spawnSync(['tmux', '-S', socket, 'kill-server'])
+  reapPrivateTmuxServer(socket)
   await start()
   const recovered = await eventually(
     savedSessions,

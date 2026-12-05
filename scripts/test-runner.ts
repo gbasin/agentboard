@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { reapPrivateTmuxServer, socketPath } from '../tests/e2e/tmuxReap'
 import { testProcessEnv } from './test-process-env'
 import { runChild } from './test-runner-child'
 import {
@@ -292,17 +293,10 @@ async function main() {
       const parts = writeMergedLcov(coverageDir, coveragePartsDir)
       console.log(`[test-runner] merged ${parts} coverage reports into ${path.join(coverageDir, 'lcov.info')}`)
     }
-    // Close only windows on the socket created by this invocation. Never target
-    // a default server or rely on the caller's TMUX environment during cleanup.
-    const socket = path.join(socketRoot, `tmux-${os.userInfo().uid}`, 'default')
-    if (Bun.which('tmux')) {
-      const windows = Bun.spawnSync(['tmux', '-S', socket, 'list-windows', '-a', '-F', '#{window_id}'], { env, stdout: 'pipe', stderr: 'ignore' })
-      if (windows.exitCode === 0) {
-        for (const window of new Set(windows.stdout.toString().trim().split('\n').filter(Boolean))) {
-          Bun.spawnSync(['tmux', '-S', socket, 'kill-window', '-t', window], { env, stdout: 'ignore', stderr: 'ignore' })
-        }
-      }
-    }
+    // Stop only the server on the socket created by this invocation, by its
+    // explicit path: never a default server or the caller's TMUX environment.
+    // Reaping also kills the login shells that server would orphan.
+    reapPrivateTmuxServer(socketPath(socketRoot))
     fs.rmSync(socketRoot, { recursive: true, force: true })
     fs.rmSync(tempRoot, { recursive: true, force: true })
   }

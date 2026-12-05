@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import tls from 'node:tls'
+import { reapPrivateTmuxServer } from '../../../tests/e2e/tmuxReap'
 import {
   canBindLocalhost,
   createTmuxTmpDir,
@@ -128,8 +129,8 @@ for (const { relay, secure } of [
       if (child) { child.kill(); await child.exited }
       if (tmuxTmpDir) {
         // -S pins the private socket: it can never reach the live tmux server.
-        Bun.spawnSync(['tmux', '-S', privateTmuxSocket(tmuxTmpDir), 'kill-server'],
-          { stdout: 'ignore', stderr: 'ignore', env: privateTmuxEnv(tmuxTmpDir) })
+        // Reaping also kills the login shells the server would orphan.
+        reapPrivateTmuxServer(privateTmuxSocket(tmuxTmpDir))
         fs.rmSync(tmuxTmpDir, { recursive: true, force: true })
       }
     })
