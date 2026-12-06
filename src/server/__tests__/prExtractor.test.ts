@@ -1193,6 +1193,23 @@ test('Antigravity 1.5 CLI attributes successful generic command output', () => {
   expect(ids(result.content.replace('code 0.', 'code 1.'))).toEqual([])
 })
 
+test('Antigravity attributes a create whose command argument was truncated', () => {
+  // A long --body heredoc makes Antigravity cut the JSON-encoded CommandLine
+  // mid-string and append a `<truncated N bytes>` marker, so it no longer parses.
+  const encoded = JSON.stringify('cd /tmp/wt && git push -u origin b && gh pr create --draft --title "t" --body-file - <<\'EOF\'\n## Summary\n\nlong body with `40')
+  const truncated = (cut: number) => ({ step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', truncated_fields: ['tool_calls'],
+    tool_calls: [{ name: 'run_command', args: { CommandLine: `${encoded.slice(0, cut)}\n<truncated 5353 bytes>` } }] })
+  const result = { step_index: 2, type: 'GENERIC', source: 'MODEL', status: 'DONE',
+    content: 'Completed At: now\nCommand exited with code 0.\n\nCommand output:\nWorking...\r\nhttps://github.com/example/fixture/pull/6157\r\n' }
+  const ids = (cut: number) => extractPullRequests([truncated(cut), result].map(s => JSON.stringify(s)).join('\n')).map(pr => pr.number)
+  // Cut after a complete character, inside a `\"` escape, and inside a `\n` escape.
+  expect(ids(-1)).toEqual([6157])
+  expect(ids(encoded.indexOf('\\"t') + 1)).toEqual([6157])
+  expect(ids(encoded.indexOf('\\n## Summary') + 1)).toEqual([6157])
+  // Truncation before the create leaves nothing to attribute.
+  expect(ids(encoded.indexOf('gh pr'))).toEqual([])
+})
+
 test('correlates Antigravity background creations across appends and parallel commands', async () => {
   const log = path.join(tempRoot, 'background.jsonl')
   const start = (index: number, command: string) => JSON.stringify({
