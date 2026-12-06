@@ -9,6 +9,7 @@
 
 import fs from 'node:fs'
 import { backgroundCreateTask, backgroundCreateUrls } from './antigravityBackgroundPr'
+import { antigravityReceiptUrls, newReceiptState, type ReceiptState } from './ghCreateReceipt'
 import { restPrCompletionUrls } from './restPrCompletion'
 import type { SessionPullRequest } from '../shared/types'
 import { logger } from './logger'
@@ -86,6 +87,7 @@ interface ScanState {
   // Tool-call ids awaiting their result (id -> expiry in lines).
   pending: PendingCreate[]
   antigravityResultStep: number | null
+  receipts: ReceiptState
   backgroundCreates: Set<string>
   connectorPending: Map<string, number>
   // Fallback lookahead (lines) for create commands that had no ids.
@@ -116,6 +118,7 @@ function newScanState(): ScanState {
     backgroundCreates: new Set(),
     connectorPending: new Map(),
     antigravityResultStep: null,
+    receipts: newReceiptState(),
     windowRemaining: 0,
     seenUrls: new Set(),
     prs: [],
@@ -710,7 +713,32 @@ function processAntigravityCreate(state: ScanState, line: string): void {
   } catch { /* Ignore incomplete trajectory steps. */ }
 }
 
+function isAntigravityCreateCall(call: unknown): boolean {
+  if (!call || typeof call !== 'object') return false
+  const { name, args } = call as { name?: unknown; args?: { CommandLine?: unknown } }
+  if (name !== 'run_command') return false
+  const command = commandTextFromArgs(args?.CommandLine)
+  return command !== null && invokesGhPrCreate(command)
+}
+
+// gh's creation receipt in output of this session's own create
+// (see ghCreateReceipt.ts).
+function collectAntigravityReceipt(state: ScanState, line: string): void {
+  try {
+    const step = JSON.parse(line)
+    if (!step || typeof step !== 'object') return
+    const urls = antigravityReceiptUrls(state.receipts, step, isAntigravityCreateCall, (command) => invokesGhPrCreate(command))
+    for (const url of urls) collectUrls(state, url)
+  } catch { /* Ignore incomplete trajectory steps. */ }
+}
+
 function processLine(state: ScanState, line: string): void {
+  if (
+    line.includes('"step_index"') &&
+    (line.includes('pull request for ') || line.includes('/task-') || GH_PR_CREATE_LINE_RE.test(line))
+  ) {
+    collectAntigravityReceipt(state, line)
+  }
   if (
     state.antigravityResultStep !== null ||
     (state.backgroundCreates.size > 0 && line.includes('finished with result:')) ||
