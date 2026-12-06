@@ -9,6 +9,7 @@
 
 import fs from 'node:fs'
 import { backgroundCreateTask, backgroundCreateUrls } from './antigravityBackgroundPr'
+import { antigravityReceiptText, ghCreateReceiptUrls } from './ghCreateReceipt'
 import { restPrCompletionUrls } from './restPrCompletion'
 import type { SessionPullRequest } from '../shared/types'
 import { logger } from './logger'
@@ -710,7 +711,21 @@ function processAntigravityCreate(state: ScanState, line: string): void {
   } catch { /* Ignore incomplete trajectory steps. */ }
 }
 
+// gh's creation receipt in an Antigravity tool result or background-task
+// completion (see ghCreateReceipt.ts).
+function collectAntigravityReceipt(state: ScanState, line: string): void {
+  try {
+    const step = JSON.parse(line)
+    if (!step || typeof step !== 'object') return
+    const text = antigravityReceiptText(step)
+    if (text) for (const url of ghCreateReceiptUrls(text)) collectUrls(state, url)
+  } catch { /* Ignore incomplete trajectory steps. */ }
+}
+
 function processLine(state: ScanState, line: string): void {
+  if (line.includes('pull request for ') && line.includes('"step_index"')) {
+    collectAntigravityReceipt(state, line)
+  }
   if (
     state.antigravityResultStep !== null ||
     (state.backgroundCreates.size > 0 && line.includes('finished with result:')) ||
