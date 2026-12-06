@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.49.3](https://github.com/gbasin/agentboard/compare/v0.49.2...v0.49.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* attribute Antigravity PR creates whose command was truncated ([#648](https://github.com/gbasin/agentboard/issues/648)) ([ac42eb7](https://github.com/gbasin/agentboard/commit/ac42eb76a89412e53eaf7c7c468f347a6fcafd09))
+* attribute Antigravity PRs from gh's creation receipt ([#649](https://github.com/gbasin/agentboard/issues/649)) ([3927c83](https://github.com/gbasin/agentboard/commit/3927c8386980b65fbcd342485b6c39b2f50166fc))
+
 ## [0.49.2](https://github.com/gbasin/agentboard/compare/v0.49.1...v0.49.2) (2026-12-05)
 
 
