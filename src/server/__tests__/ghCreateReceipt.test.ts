@@ -43,31 +43,57 @@ test('a tool result carries the receipt when the create was batched with another
   expect(numbers(planner, step(2, { content: 'OK' }), step(3, { content: output(receipt()) }))).toEqual([7])
 })
 
-test('a background task completion or status check carries the receipt', () => {
-  // The kickoff's task description is cut before `gh pr create`.
-  const kickoff = step(1, { status: 'RUNNING', content: `Created At: now\nTool is running as a background task with task id: ${SESSION}/task-1\nTask Description: cd /wt && git push && HEAD=$(git\nTask logs are available at: file:///task.log` })
-  const done = JSON.stringify({ step_index: 4, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', content: taskMessage(`${SESSION}/task-1`, receipt()) })
-  expect(numbers(kickoff, done)).toEqual([7])
-  const status = step(3, { content: `Task: ${SESSION}/task-1\nStatus: DONE\nLog output:\n${receipt()}` })
-  expect(numbers(kickoff, status)).toEqual([7])
+const run = (command: string) => ({ name: 'run_command', args: { CommandLine: JSON.stringify(command) } })
+const planner = (index: number, ...calls: unknown[]) => step(index, { type: 'PLANNER_RESPONSE', tool_calls: calls })
+const kickoff = (index: number, description: string) => step(index, { status: 'RUNNING',
+  content: `Created At: now\nTool is running as a background task with task id: ${SESSION}/task-${index}\nTask Description: ${description}\nTask logs are available at: file:///task.log` })
+const completion = (task: number, text: string) => JSON.stringify({ step_index: 50, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', content: taskMessage(`${SESSION}/task-${task}`, text) })
+
+test('a background task started by the create step carries the receipt in its completion or status', () => {
+  // The logged task description is cut before `gh pr create`, and the
+  // completion starts with a truncated-output preview.
+  const start = [planner(1, run('cd /wt && git push && gh pr create --fill')), kickoff(2, 'cd /wt && git push && HEAD=$(git')]
+  const preview = `The tool's output was truncated due to being too long.\n\nHere is a preview:\n${receipt()}`
+  expect(numbers(...start, completion(2, preview))).toEqual([7])
+  const status = step(9, { content: `Created At: now\nCompleted At: now\nTask: ${SESSION}/task-2\nStatus: DONE\nLog output:\n${receipt()}` })
+  expect(numbers(...start, status)).toEqual([7])
+  // A task whose own description runs the create needs no create step.
+  expect(numbers(kickoff(2, 'gh pr create --fill'), completion(2, receipt()))).toEqual([7])
 })
 
-test('prose, user input, other conversations and quoted copies never count', () => {
+test('receipts outside this session\'s own create output never count', () => {
   const prose = step(1, { type: 'PLANNER_RESPONSE', content: receipt() })
   const user = JSON.stringify({ step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: receipt() })
   // A subagent reports as its conversation id, not as `<id>/task-N`.
   const subagent = JSON.stringify({ step_index: 3, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE',
     content: `<SYSTEM_MESSAGE>\n[Message] timestamp=now sender=${SESSION} priority=MESSAGE_PRIORITY_HIGH content=Done:\n${receipt()}` })
+  expect(numbers(prose, user, subagent)).toEqual([])
+  // Another pane's or file's output, read without a create in the step.
+  expect(numbers(planner(1, run('tmux capture-pane -p -t agentboard:3')), step(2, { content: output(receipt()) }))).toEqual([])
+  expect(numbers(planner(1, run('cat notes.txt')), step(2, { content: output(receipt()) }))).toEqual([])
+  // A result past the create step's tool calls.
+  expect(numbers(planner(1, run('gh pr create --fill')), step(2, { content: 'x' }), step(3, { content: output(receipt()) }))).toEqual([])
+  // A task this log never started, and text after the task's own output.
+  expect(numbers(completion(4, receipt()))).toEqual([])
+  const trailing = taskMessage(`${SESSION}/task-2`, 'done') + `\n${receipt()}`
+  expect(numbers(kickoff(2, 'gh pr create --fill'), JSON.stringify({ step_index: 50, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', content: trailing }))).toEqual([])
   // `cat` of another session's JSONL leaves the receipt JSON-escaped on one line.
-  const quoted = step(4, { content: output(JSON.stringify({ content: receipt() })) })
-  expect(numbers(prose, user, subagent, quoted)).toEqual([])
+  expect(ghCreateReceiptUrls(output(JSON.stringify({ content: receipt() })))).toEqual([])
+})
+
+test('receipt matching tolerates repo casing and stays linear on long blank lines', () => {
+  expect(ghCreateReceiptUrls(receipt().replace('in example/fixture', 'in Example/Fixture'))).toHaveLength(1)
+  const started = performance.now()
+  expect(ghCreateReceiptUrls(`Creating pull request for a into b in o/r\n${' '.repeat(200_000)}`)).toEqual([])
+  expect(performance.now() - started).toBeLessThan(200)
 })
 
 test('a receipt appended in a later poll without the word create is scanned', async () => {
   const log = path.join(tempRoot, 'transcript.jsonl')
   await fs.writeFile(log, step(1, { content: 'OK' }) + '\n')
   expect(getSessionPullRequests(log)).toEqual([])
-  const line = step(2, { content: output(receipt()) }) + '\n'
+  await fs.appendFile(log, step(2, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: '"gh pr create --fill"' } }] }) + '\n')
+  const line = step(3, { content: output(receipt()) }) + '\n'
   const cut = line.indexOf('pull request for') + 6
   await fs.appendFile(log, line.slice(0, cut))
   getSessionPullRequests(log)
