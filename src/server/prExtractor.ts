@@ -463,6 +463,27 @@ function invokesGhPrCreate(cmd: string, matcher: GhMatcher = prCreateMatcher): b
 // command-bearing calls (exec/bash/shell) can run `gh pr create` — calls
 // like edit/write whose *content* mentions the command must not count.
 // Returns null when the args carry no command field.
+// Antigravity truncates long tool-call arguments (e.g. a `--body` heredoc)
+// mid-value and appends this marker, leaving a JSON string literal without
+// its closing quote.
+const TRUNCATION_MARKER_RE = /\r?\n<truncated \d+ bytes>$/
+
+// Decodes the surviving prefix of a truncated JSON string literal. The cut
+// can land inside an escape (`\`, `\u00`), so up to 5 trailing characters
+// are dropped until the prefix parses.
+function decodeTruncatedJsonString(text: string): string | null {
+  const marker = TRUNCATION_MARKER_RE.exec(text)
+  if (!marker || text[0] !== '"') return null
+  const body = text.slice(0, marker.index)
+  for (let drop = 0; drop <= 5 && drop < body.length; drop++) {
+    try {
+      const decoded: unknown = JSON.parse(body.slice(0, body.length - drop) + '"')
+      if (typeof decoded === 'string') return decoded
+    } catch { /* cut inside an escape; drop one more character */ }
+  }
+  return null
+}
+
 function commandTextFromArgs(args: unknown): string | null {
   if (args == null) return null
   if (typeof args === 'string') {
@@ -470,7 +491,7 @@ function commandTextFromArgs(args: unknown): string | null {
       const parsed: unknown = JSON.parse(args)
       return commandTextFromArgs(parsed)
     } catch {
-      return args // raw command string
+      return decodeTruncatedJsonString(args) ?? args // raw command string
     }
   }
   // argv arrays (or the string form '["gh","pr","create"]' after the
