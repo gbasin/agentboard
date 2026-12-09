@@ -1,0 +1,343 @@
+/**
+ * Pure logic for collapsible named session groups in the sidebar's manual
+ * sort mode. The persisted order is a flat tagged array (see
+ * `ManualSessionOrderEntry` in shared/syncedSettings): session entries belong
+ * to the group entry most recently preceding them, or to the ungrouped
+ * region. SessionList renders status/created sorts exactly as before; this
+ * module applies only in manual mode, and only once at least one group
+ * exists (a group-free manual order keeps the original flat list path).
+ */
+import type { ManualSessionOrderEntry } from '@shared/syncedSettings'
+import { MANUAL_GROUP_MAX_LABEL } from '@shared/syncedSettings'
+
+export type ManualSessionEntry = ManualSessionOrderEntry
+
+export interface ManualSessionGroupEntry {
+  type: 'group'
+  id: string
+  label: string
+  collapsed: boolean
+}
+
+export const MAX_GROUPS = 50
+
+export function isGroupEntry(entry: ManualSessionEntry): entry is ManualSessionGroupEntry {
+  return entry.type === 'group'
+}
+
+/** Stable id for a new group; mirrors generatePresetId's collision retry. */
+export function generateGroupId(existing: Set<string>): string {
+  for (let i = 0; i < 100; i++) {
+    const id = `group-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    if (!existing.has(id)) return id
+  }
+  return `group-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+// --- Drop-target ids -------------------------------------------------------
+// Group headers and empty regions are droppables in the same DndContext as
+// session rows; prefixed ids keep them unambiguous against session ids.
+
+const GROUP_HEADER_DROP_PREFIX = 'manual-group-header:'
+const GROUP_EMPTY_DROP_PREFIX = 'manual-group-empty:'
+export const UNGROUPED_EMPTY_DROP_ID = 'manual-ungrouped-empty'
+
+export function groupHeaderDropId(groupId: string): string {
+  return `${GROUP_HEADER_DROP_PREFIX}${groupId}`
+}
+
+export function groupEmptyDropId(groupId: string): string {
+  return `${GROUP_EMPTY_DROP_PREFIX}${groupId}`
+}
+
+/** True when a dnd-kit `over` id is one of this module's region drop slots
+ * (header, empty slot, ungrouped slot) rather than a session row id. */
+export function isManualDropTargetId(id: string): boolean {
+  return (
+    id === UNGROUPED_EMPTY_DROP_ID ||
+    id.startsWith(GROUP_HEADER_DROP_PREFIX) ||
+    id.startsWith(GROUP_EMPTY_DROP_PREFIX)
+  )
+}
+
+// --- Regions ---------------------------------------------------------------
+
+export interface ManualGroupRegion {
+  id: string
+  label: string
+  collapsed: boolean
+  sessionIds: string[]
+}
+
+export interface ManualRegions {
+  /** Order keys of sessions outside any group, in entry order. */
+  ungroupedIds: string[]
+  groups: ManualGroupRegion[]
+}
+
+/**
+ * Walk the order array once: each session entry joins the group most
+ * recently preceding it, or the ungrouped region. Ungrouped entries may sit
+ * before, between, or after groups; they all render in the single ungrouped
+ * region at the top, in entry order.
+ */
+export function buildManualRegions(entries: ManualSessionEntry[]): ManualRegions {
+  const ungroupedIds: string[] = []
+  const groups: ManualGroupRegion[] = []
+  let current: ManualGroupRegion | null = null
+  for (const entry of entries) {
+    if (isGroupEntry(entry)) {
+      current = { id: entry.id, label: entry.label, collapsed: entry.collapsed, sessionIds: [] }
+      groups.push(current)
+      continue
+    }
+    if (current) current.sessionIds.push(entry.id)
+    else ungroupedIds.push(entry.id)
+  }
+  return { ungroupedIds, groups }
+}
+
+/**
+ * Flatten regions back to a plain order-key list: ungrouped first, then each
+ * group's members in group order. This is the visual order of the grouped
+ * sidebar and the order keyboard navigation should follow in manual mode.
+ */
+export function flatManualSessionOrder(entries: ManualSessionEntry[]): string[] {
+  const { ungroupedIds, groups } = buildManualRegions(entries)
+  return [...ungroupedIds, ...groups.flatMap((group) => group.sessionIds)]
+}
+
+export interface AssignedGroups<T> {
+  ungrouped: T[]
+  groups: { id: string; label: string; collapsed: boolean; sessions: T[] }[]
+}
+
+/**
+ * Distribute already-ordered sessions into their regions. Sessions whose
+ * order key is in no region (new sessions, or everything filtered the same
+ * way) append to the ungrouped region in the given order, mirroring the flat
+ * list's "new sessions go to the end".
+ */
+export function assignSessionsToRegions<T>(
+  sessions: readonly T[],
+  getOrderKey: (session: T) => string,
+  regions: ManualRegions
+): AssignedGroups<T> {
+  const regionOf = new Map<string, 'ungrouped' | string>()
+  for (const id of regions.ungroupedIds) regionOf.set(id, 'ungrouped')
+  for (const group of regions.groups) {
+    for (const id of group.sessionIds) regionOf.set(id, group.id)
+  }
+
+  const ungrouped: T[] = []
+  const byGroup = new Map<string, T[]>(
+    regions.groups.map((group) => [group.id, [] as T[]])
+  )
+  for (const session of sessions) {
+    const region = regionOf.get(getOrderKey(session))
+    if (region === 'ungrouped') ungrouped.push(session)
+    else if (region !== undefined) byGroup.get(region)?.push(session)
+    else ungrouped.push(session)
+  }
+
+  return {
+    ungrouped,
+    groups: regions.groups
+      .map((group) => ({
+        id: group.id,
+        label: group.label,
+        collapsed: group.collapsed,
+        sessions: byGroup.get(group.id) ?? [],
+      })),
+  }
+}
+
+// --- Drop resolution -------------------------------------------------------
+
+export interface ManualDropDecision {
+  /** Group to drop into, or null for the ungrouped region. */
+  targetGroupId: string | null
+  /** Session row the drop aims at, or null for append-to-region. */
+  overSessionId: string | null
+}
+
+/**
+ * Map a dnd-kit `over` id to a move target. Headers and empty-region slots
+ * mean "append to that region"; a session row means "take that row's slot".
+ */
+export function resolveManualDrop(regions: ManualRegions, overId: string): ManualDropDecision | null {
+  if (overId === UNGROUPED_EMPTY_DROP_ID) return { targetGroupId: null, overSessionId: null }
+  if (overId.startsWith(GROUP_HEADER_DROP_PREFIX)) {
+    return { targetGroupId: overId.slice(GROUP_HEADER_DROP_PREFIX.length), overSessionId: null }
+  }
+  if (overId.startsWith(GROUP_EMPTY_DROP_PREFIX)) {
+    return { targetGroupId: overId.slice(GROUP_EMPTY_DROP_PREFIX.length), overSessionId: null }
+  }
+  if (regions.ungroupedIds.includes(overId)) return { targetGroupId: null, overSessionId: overId }
+  for (const group of regions.groups) {
+    if (group.sessionIds.includes(overId)) {
+      return { targetGroupId: group.id, overSessionId: overId }
+    }
+  }
+  return null
+}
+
+// --- Order operations -------------------------------------------------------
+// Every operation returns a fresh entries array (or the same reference when
+// nothing changed) so zustand and the synced-settings subscriber can compare
+// identities as usual.
+
+function newGroupId(entries: ManualSessionEntry[]): string {
+  return generateGroupId(new Set(entries.map((entry) => entry.id)))
+}
+
+/** Append a new expanded group at the end of the manual order. */
+export function createManualGroup(
+  entries: ManualSessionEntry[],
+  label: string
+): ManualSessionEntry[] {
+  if (entries.filter(isGroupEntry).length >= MAX_GROUPS) return entries
+  const trimmed = label.trim().slice(0, MANUAL_GROUP_MAX_LABEL)
+  return [...entries, { type: 'group', id: newGroupId(entries), label: trimmed, collapsed: false }]
+}
+
+export function renameManualGroup(
+  entries: ManualSessionEntry[],
+  groupId: string,
+  label: string
+): ManualSessionEntry[] {
+  const trimmed = label.trim().slice(0, MANUAL_GROUP_MAX_LABEL)
+  if (trimmed.length === 0) return entries
+  return entries.map((entry) =>
+    isGroupEntry(entry) && entry.id === groupId ? { ...entry, label: trimmed } : entry
+  )
+}
+
+/**
+ * Remove a group; its member session entries stay where they are and join
+ * the ungrouped region (in the same relative order they had inside).
+ */
+export function deleteManualGroup(
+  entries: ManualSessionEntry[],
+  groupId: string
+): ManualSessionEntry[] {
+  return entries.filter((entry) => !(isGroupEntry(entry) && entry.id === groupId))
+}
+
+export function toggleManualGroupCollapsed(
+  entries: ManualSessionEntry[],
+  groupId: string
+): ManualSessionEntry[] {
+  return entries.map((entry) =>
+    isGroupEntry(entry) && entry.id === groupId ? { ...entry, collapsed: !entry.collapsed } : entry
+  )
+}
+
+export interface ManualMove {
+  /** Order key of the dragged session. */
+  activeId: string
+  /** Group to drop into, or null for the ungrouped region. */
+  targetGroupId: string | null
+  /** Row the drop aims at within the target region, or null to append. */
+  overSessionId: string | null
+  /**
+   * When the dragged session is not yet a member of the target region,
+   * whether it rendered below the over row (drop indicator below the
+   * target). The caller derives this from the rendered region order, which
+   * is the only place that knows where a session new to the order array
+   * actually shows; omit it to take the slot above the target.
+   */
+  placeAfter?: boolean
+}
+
+/**
+ * Move a session to a slot in a target region, preserving every other
+ * region's membership and order. Within the target region this is the same
+ * array-move the flat list performs (splice out, splice in at the over row's
+ * original index), so dragging down lands after the target and dragging up
+ * lands on it. Dropping on a header or empty-region slot appends. Sessions
+ * unknown to the order array (new sessions) are inserted rather than moved.
+ *
+ * Membership is positional, so the rebuild emits ungrouped entries before
+ * the first group entry (the only region-free span of the array) and each
+ * group's members right after its group entry. A session dragged into a
+ * group therefore loses its old entry slot, and every other session keeps
+ * its region and relative order.
+ */
+export function moveManualSession(
+  entries: ManualSessionEntry[],
+  move: ManualMove
+): ManualSessionEntry[] {
+  const regions = buildManualRegions(entries)
+  const regionList = (targetGroupId: string | null): string[] =>
+    targetGroupId === null
+      ? regions.ungroupedIds
+      : regions.groups.find((group) => group.id === targetGroupId)?.sessionIds ?? []
+
+  const targetOriginal = [...regionList(move.targetGroupId)]
+  const from = targetOriginal.indexOf(move.activeId)
+  const to = move.overSessionId
+    ? targetOriginal.indexOf(move.overSessionId)
+    : targetOriginal.length
+  if (move.overSessionId !== null && to === -1) {
+    // The over row lives in another region than the decided target.
+    return entries
+  }
+
+  const moved = [...targetOriginal]
+  if (from === -1) {
+    moved.splice(move.placeAfter ? to + 1 : to, 0, move.activeId)
+  } else {
+    moved.splice(from, 1)
+    moved.splice(to, 0, move.activeId)
+  }
+
+  // New member list per region: the target region after the move, every
+  // other region unchanged minus the dragged session.
+  const queues = new Map<string | null, string[]>()
+  queues.set(null, move.targetGroupId === null
+    ? moved
+    : regions.ungroupedIds.filter((id) => id !== move.activeId))
+  for (const group of regions.groups) {
+    queues.set(group.id, group.id === move.targetGroupId
+      ? moved
+      : group.sessionIds.filter((id) => id !== move.activeId))
+  }
+
+  const ungroupedQueue = [...(queues.get(null) ?? [])]
+  const next: ManualSessionEntry[] = []
+  let groupsEmitted = false
+  for (const entry of entries) {
+    if (!isGroupEntry(entry)) continue
+    if (!groupsEmitted) {
+      for (const id of ungroupedQueue.splice(0)) next.push({ type: 'session', id })
+      groupsEmitted = true
+    }
+    next.push(entry)
+    for (const id of (queues.get(entry.id) ?? []).splice(0)) {
+      next.push({ type: 'session', id })
+    }
+  }
+  // Group-free orders have no group entries: emit everything ungrouped.
+  for (const id of ungroupedQueue.splice(0)) next.push({ type: 'session', id })
+  return next
+}
+
+/**
+ * Drop order entries whose session disappeared (killed, hibernated, renamed
+ * order key). Groups survive even when empty — the user deletes them
+ * explicitly. Mirrors the flat list's stale-id cleanup.
+ */
+export function pruneManualSessionOrder(
+  entries: ManualSessionEntry[],
+  validIds: Set<string>
+): ManualSessionEntry[] {
+  const seen = new Set<string>()
+  const next = entries.filter((entry) => {
+    if (isGroupEntry(entry)) return true
+    if (!validIds.has(entry.id) || seen.has(entry.id)) return false
+    seen.add(entry.id)
+    return true
+  })
+  return next.length === entries.length ? entries : next
+}

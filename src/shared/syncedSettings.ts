@@ -39,6 +39,70 @@ export function migrateLegacyAntigravityPreset(preset: SyncedCommandPreset): Syn
   return preset
 }
 
+/** Longest session order key: a tmux target (`session:@id`) or an agent
+ * conversation id. Validation caps only against garbage, not real keys. */
+const MANUAL_ORDER_MAX_ID = 512
+const MANUAL_GROUP_MAX_ID = 128
+
+/**
+ * Accepts only the current tagged shape. Legacy plain string arrays are
+ * rejected here; the sync-boundary validator below admits them so old
+ * stored values still load, and `migrateManualSessionOrder` converts them.
+ */
+export function isValidManualSessionOrder(value: unknown): value is ManualSessionOrderEntry[] {
+  if (!Array.isArray(value) || value.length > MANUAL_ORDER_MAX_ENTRIES) return false
+  return value.every((entry) => {
+    if (typeof entry !== 'object' || entry === null) return false
+    const e = entry as Record<string, unknown>
+    if (e.type === 'session') {
+      return typeof e.id === 'string' && e.id.length >= 1 && e.id.length <= MANUAL_ORDER_MAX_ID
+    }
+    if (e.type === 'group') {
+      return (
+        typeof e.id === 'string' && e.id.length >= 1 && e.id.length <= MANUAL_GROUP_MAX_ID &&
+        typeof e.label === 'string' && e.label.trim().length >= 1 && e.label.length <= MANUAL_GROUP_MAX_LABEL &&
+        typeof e.collapsed === 'boolean'
+      )
+    }
+    return false
+  })
+}
+
+/**
+ * Migration for `manualSessionOrder`: the pre-groups shape was a plain
+ * string array of order keys. Legacy arrays become session entries in the
+ * same order (no groups exist yet); already-migrated arrays pass through
+ * unchanged; anything else (mixed, oversized, garbage) is dropped, matching
+ * how the sync boundary discarded invalid values before. Old clients that
+ * still write plain strings clobber group structure — inherent to a
+ * client-only shape change; the next edit from this client re-pushes it.
+ */
+export function migrateManualSessionOrder(value: unknown): ManualSessionOrderEntry[] {
+  if (
+    Array.isArray(value) &&
+    value.length <= MANUAL_ORDER_MAX_ENTRIES &&
+    value.every((id) => typeof id === 'string' && id.length >= 1 && id.length <= MANUAL_ORDER_MAX_ID)
+  ) {
+    return value.map((id) => ({ type: 'session', id }))
+  }
+  if (isValidManualSessionOrder(value)) return value
+  return []
+}
+
+/**
+ * One entry of the manual session order: either a session's order key or a
+ * named collapsible group. Entries appear in the array in list order; a
+ * session entry belongs to the group entry most recently preceding it (or to
+ * the ungrouped region when no group precedes it). Applies only in manual
+ * sort mode.
+ */
+export type ManualSessionOrderEntry =
+  | { type: 'session'; id: string }
+  | { type: 'group'; id: string; label: string; collapsed: boolean }
+
+export const MANUAL_ORDER_MAX_ENTRIES = 1000
+export const MANUAL_GROUP_MAX_LABEL = 64
+
 export interface SyncedSettings {
   theme?: 'dark' | 'light' | 'system'
   commandPresets?: SyncedCommandPreset[]
@@ -48,7 +112,7 @@ export interface SyncedSettings {
   recentPaths?: string[]
   sessionSortMode?: 'status' | 'created' | 'manual'
   sessionSortDirection?: 'asc' | 'desc'
-  manualSessionOrder?: string[]
+  manualSessionOrder?: ManualSessionOrderEntry[]
   sidebarAnchor?: 'top' | 'bottom'
   projectFilters?: string[]
   hostFilters?: string[]
@@ -130,7 +194,9 @@ const VALIDATORS: Record<SyncedSettingsKey, (value: unknown) => boolean> = {
   recentPaths: (v) => isStringArray(v, 50),
   sessionSortMode: (v) => v === 'status' || v === 'created' || v === 'manual',
   sessionSortDirection: (v) => v === 'asc' || v === 'desc',
-  manualSessionOrder: (v) => isStringArray(v, 1000),
+  // Backwards-tolerant: admits the legacy plain-string shape still stored on
+  // servers (and pushed by older clients) alongside the tagged entry shape.
+  manualSessionOrder: (v) => isStringArray(v, MANUAL_ORDER_MAX_ENTRIES) || isValidManualSessionOrder(v),
   sidebarAnchor: (v) => v === 'top' || v === 'bottom',
   projectFilters: (v) => isStringArray(v, 500),
   hostFilters: (v) => isStringArray(v, 500),

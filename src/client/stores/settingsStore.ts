@@ -1,5 +1,11 @@
 import { useState, useEffect } from 'react'
-import { ANTIGRAVITY_PRESET, migrateLegacyAntigravityPreset, type SyncedCommandPreset } from '@shared/syncedSettings'
+import {
+  ANTIGRAVITY_PRESET,
+  migrateLegacyAntigravityPreset,
+  migrateManualSessionOrder,
+  type ManualSessionOrderEntry,
+  type SyncedCommandPreset,
+} from '@shared/syncedSettings'
 import type { AgentType } from '@shared/types'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
@@ -132,8 +138,8 @@ interface SettingsState {
   setSessionSortMode: (mode: SessionSortMode) => void
   sessionSortDirection: SessionSortDirection
   setSessionSortDirection: (direction: SessionSortDirection) => void
-  manualSessionOrder: string[]
-  setManualSessionOrder: (order: string[]) => void
+  manualSessionOrder: ManualSessionOrderEntry[]
+  setManualSessionOrder: (order: ManualSessionOrderEntry[]) => void
   sidebarAnchor: SidebarAnchor
   setSidebarAnchor: (anchor: SidebarAnchor) => void
   mobileAutocorrect: boolean
@@ -302,9 +308,16 @@ export const useSettingsStore = create<SettingsState>()(
     {
       name: 'agentboard-settings',
       storage: createJSONStorage(() => safeStorage),
-      version: 11,
+      version: 12,
       migrate: (persistedState: unknown, version: number) => {
         const state = persistedState as Record<string, unknown>
+        // v12: the manual order grew tagged group entries. Legacy plain
+        // string arrays (and anything malformed) normalize here; the sync
+        // boundary (applySyncedSettings) re-runs the same migration on
+        // server-held values.
+        if (state.manualSessionOrder !== undefined) {
+          state.manualSessionOrder = migrateManualSessionOrder(state.manualSessionOrder)
+        }
         // This preference is device-local: retain only this platform's old choice.
         if (version < 9) {
           const previous = isAndroidDevice() ? state.androidAutocorrect : state.iosAutocorrect

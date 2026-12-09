@@ -456,3 +456,238 @@ describe('SessionList component', () => {
     expect(cleared).toEqual([42])
   })
 })
+
+describe('SessionList manual session groups', () => {
+  const groupEntries = [
+    { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+    { type: 'session', id: 's2' },
+    { type: 'session', id: 's3' },
+  ] as const
+
+  type ManualOrder = ReturnType<typeof useSettingsStore.getState>['manualSessionOrder']
+
+  function renderGrouped(entries: readonly unknown[] = groupEntries) {
+    useSettingsStore.setState({
+      sessionSortMode: 'manual',
+      manualSessionOrder: entries as ManualOrder,
+    })
+    const sessions = [
+      makeSession({ id: 's1', name: 'free' }),
+      makeSession({ id: 's2', name: 'first' }),
+      makeSession({ id: 's3', name: 'second' }),
+    ]
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(
+        <SessionList
+          sessions={sessions}
+          selectedSessionId={null}
+          loading={false}
+          error={null}
+          onSelect={() => {}}
+          onRename={() => {}}
+        />
+      )
+    })
+    return renderer
+  }
+
+  const rowIds = (renderer: TestRenderer.ReactTestRenderer) =>
+    renderer.root
+      .findAllByProps({ 'data-testid': 'session-card' })
+      .map((card) => card.props['data-session-id'])
+
+  afterEach(() => {
+    useSettingsStore.setState({ manualSessionOrder: [] })
+  })
+
+  test('renders the ungrouped region then named collapsible groups', () => {
+    const renderer = renderGrouped()
+    const header = renderer.root.findByProps({ 'data-testid': 'session-group-header' })
+    expect(header.props['data-group-id']).toBe('grp-1')
+
+    // Rows keep their region order: ungrouped first, then the group's.
+    expect(rowIds(renderer)).toEqual(['s1', 's2', 's3'])
+    act(() => renderer.unmount())
+  })
+
+  test('the new-group button appears only in manual mode', () => {
+    useSettingsStore.setState({ sessionSortMode: 'status' })
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(
+        <SessionList
+          sessions={[makeSession({ id: 's1' })]}
+          selectedSessionId={null}
+          loading={false}
+          error={null}
+          onSelect={() => {}}
+          onRename={() => {}}
+        />
+      )
+    })
+    expect(renderer.root.findAllByProps({ title: 'New session group' })).toHaveLength(0)
+    act(() => renderer.unmount())
+
+    const manual = renderGrouped([])
+    const createButton = manual.root.findByProps({ title: 'New session group' })
+    act(() => createButton.props.onClick())
+    const order = useSettingsStore.getState().manualSessionOrder
+    expect(order).toHaveLength(1)
+    expect(order[0]?.type).toBe('group')
+    const group = order[0] as { type: 'group'; label: string; collapsed: boolean }
+    expect(group.label).toBe('New group')
+    expect(group.collapsed).toBe(false)
+    act(() => manual.unmount())
+  })
+
+  test('clicking the header toggles collapse and hides the group rows', () => {
+    const renderer = renderGrouped()
+    const toggle = renderer.root.find(
+      (node) => node.type === 'button' && node.props['aria-expanded'] === true
+    )
+    act(() => toggle.props.onClick())
+    const order = useSettingsStore.getState().manualSessionOrder
+    expect(order[0]).toEqual({ type: 'group', id: 'grp-1', label: 'Work', collapsed: true })
+    // Collapsed: the rows no longer render.
+    expect(rowIds(renderer)).toEqual(['s1'])
+    act(() => renderer.unmount())
+  })
+
+  test('rename commits on Enter and writes the trimmed label', () => {
+    const renderer = renderGrouped()
+    act(() => {
+      renderer.root.findByProps({ 'aria-label': 'Rename group Work' }).props.onClick()
+    })
+    const input = renderer.root.findByProps({ 'aria-label': 'Rename group Work' })
+    expect(input.type).toBe('input')
+    act(() => {
+      input.props.onChange({ target: { value: '  Deep work ' } })
+    })
+    act(() => {
+      input.props.onKeyDown({ key: 'Enter', preventDefault: () => {} })
+    })
+    const order = useSettingsStore.getState().manualSessionOrder
+    expect(order[0]).toEqual({ type: 'group', id: 'grp-1', label: 'Deep work', collapsed: false })
+    expect(rowIds(renderer)).toEqual(['s1', 's2', 's3'])
+    act(() => renderer.unmount())
+  })
+
+  test('rename escapes without writing', () => {
+    const renderer = renderGrouped()
+    act(() => {
+      renderer.root.findByProps({ 'aria-label': 'Rename group Work' }).props.onClick()
+    })
+    const input = renderer.root.findByProps({ 'aria-label': 'Rename group Work' })
+    act(() => {
+      input.props.onChange({ target: { value: 'nope' } })
+    })
+    act(() => {
+      input.props.onKeyDown({ key: 'Escape', preventDefault: () => {} })
+    })
+    const order = useSettingsStore.getState().manualSessionOrder
+    expect(order[0]).toEqual({ type: 'group', id: 'grp-1', label: 'Work', collapsed: false })
+    act(() => renderer.unmount())
+  })
+
+  test('delete takes a confirming second click and releases the members', () => {
+    const renderer = renderGrouped()
+    const deleteButton = () => renderer.root.findByProps({ 'aria-label': 'Delete group Work' })
+    act(() => deleteButton().props.onClick())
+    expect(useSettingsStore.getState().manualSessionOrder).toHaveLength(3)
+    const confirm = renderer.root.findByProps({ 'aria-label': 'Confirm delete group Work' })
+    act(() => confirm.props.onClick())
+    const order = useSettingsStore.getState().manualSessionOrder
+    expect(order).toEqual([
+      { type: 'session', id: 's2' },
+      { type: 'session', id: 's3' },
+    ])
+    // Members survived as ungrouped rows.
+    expect(rowIds(renderer)).toEqual(['s2', 's3', 's1'])
+    act(() => renderer.unmount())
+  })
+
+  test('a drag from ungrouped onto a group row moves the session into the group', () => {
+    const renderer = renderGrouped()
+    const dnd = () =>
+      renderer.root.find(
+        (n) => typeof n.props.onDragEnd === 'function' && typeof n.props.onDragStart === 'function'
+      )
+    act(() => {
+      dnd().props.onDragStart({ active: { id: 's1' } })
+    })
+    act(() => {
+      dnd().props.onDragOver({ active: { id: 's1' }, over: { id: 's3' } })
+    })
+    act(() => {
+      dnd().props.onDragEnd({ active: { id: 's1' }, over: { id: 's3' } })
+    })
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual([
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      { type: 'session', id: 's2' },
+      { type: 'session', id: 's3' },
+      { type: 'session', id: 's1' },
+    ])
+    act(() => renderer.unmount())
+  })
+
+  test('a drag onto a collapsed group header appends without expanding', () => {
+    const renderer = renderGrouped([
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: true },
+      { type: 'session', id: 's2' },
+    ])
+    const dnd = () =>
+      renderer.root.find(
+        (n) => typeof n.props.onDragEnd === 'function' && typeof n.props.onDragStart === 'function'
+      )
+    act(() => {
+      dnd().props.onDragStart({ active: { id: 's1' } })
+    })
+    act(() => {
+      dnd().props.onDragEnd({
+        active: { id: 's1' },
+        over: { id: 'manual-group-header:grp-1' },
+      })
+    })
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual([
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: true },
+      { type: 'session', id: 's2' },
+      { type: 'session', id: 's1' },
+    ])
+    act(() => renderer.unmount())
+  })
+
+  test('an empty group renders a drop slot and a drag onto it appends', () => {
+    const renderer = renderGrouped([{ type: 'group', id: 'grp-1', label: 'Work', collapsed: false }])
+    expect(renderer.root.findAllByProps({ 'data-testid': 'group-drop-slot' })).toHaveLength(1)
+    const dnd = () =>
+      renderer.root.find(
+        (n) => typeof n.props.onDragEnd === 'function' && typeof n.props.onDragStart === 'function'
+      )
+    act(() => {
+      dnd().props.onDragStart({ active: { id: 's1' } })
+    })
+    act(() => {
+      dnd().props.onDragEnd({
+        active: { id: 's1' },
+        over: { id: 'manual-group-empty:grp-1' },
+      })
+    })
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual([
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      { type: 'session', id: 's1' },
+    ])
+    act(() => renderer.unmount())
+  })
+
+  test('sessions absent from the order render at the end of the ungrouped region', () => {
+    const renderer = renderGrouped([
+      { type: 'session', id: 's2' },
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      { type: 'session', id: 's3' },
+    ])
+    // s1 is new to the order: ungrouped, after the known ungrouped entry.
+    expect(rowIds(renderer)).toEqual(['s2', 's1', 's3'])
+    act(() => renderer.unmount())
+  })
+})

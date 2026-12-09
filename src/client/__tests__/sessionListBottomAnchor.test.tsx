@@ -379,7 +379,11 @@ describe('SessionList anchor: drag to reorder', () => {
     const state = useSettingsStore.getState()
     expect(state.sessionSortMode).toBe('manual')
     // On screen now: s3, s1, s2 -> stored first-to-last is the reverse.
-    expect(state.manualSessionOrder).toEqual(['s2', 's1', 's3'])
+    expect(state.manualSessionOrder).toEqual([
+      { type: 'session', id: 's2' },
+      { type: 'session', id: 's1' },
+      { type: 'session', id: 's3' },
+    ])
     act(() => renderer.update(
       <SessionList
         sessions={sessions}
@@ -405,7 +409,11 @@ describe('SessionList anchor: drag to reorder', () => {
     expect(indicators).toHaveLength(1)
     expect(indicators[0]).toContain('-bottom-px')
     // On screen now: s2, s1, s3.
-    expect(useSettingsStore.getState().manualSessionOrder).toEqual(['s3', 's1', 's2'])
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual([
+      { type: 'session', id: 's3' },
+      { type: 'session', id: 's1' },
+      { type: 'session', id: 's2' },
+    ])
     act(() => renderer.unmount())
   })
 })

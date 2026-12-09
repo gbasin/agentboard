@@ -108,7 +108,7 @@ describe('SessionList project filters', () => {
 })
 
 test('sort menu shares settings, preserves manual order, and excludes the filter menu', () => {
-  useSettingsStore.setState({ manualSessionOrder: [baseSession.id] })
+  useSettingsStore.setState({ manualSessionOrder: [{ type: 'session', id: baseSession.id }] })
   let renderer!: TestRenderer.ReactTestRenderer
   act(() => {
     renderer = TestRenderer.create(
@@ -140,7 +140,7 @@ test('sort menu shares settings, preserves manual order, and excludes the filter
   expect(useSettingsStore.getState().sessionSortMode).toBe('manual')
   select('Newest first')
   expect(useSettingsStore.getState().sessionSortDirection).toBe('desc')
-  expect(useSettingsStore.getState().manualSessionOrder).toEqual([baseSession.id])
+  expect(useSettingsStore.getState().manualSessionOrder).toEqual([{ type: 'session', id: baseSession.id }])
   act(() => { useSettingsStore.setState({ sessionSortMode: 'status' }) })
   expect(sort().props.title).toBe('Sort: Needs attention')
   act(() => renderer.unmount())
