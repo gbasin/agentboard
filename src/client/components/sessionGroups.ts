@@ -46,6 +46,14 @@ export function groupHeaderDropId(groupId: string): string {
   return `${GROUP_HEADER_DROP_PREFIX}${groupId}`
 }
 
+/** Inverse of groupHeaderDropId: the group id inside a header drop id, or
+ * null for anything else (session ids, other drop-target kinds). */
+export function groupHeaderGroupId(id: string): string | null {
+  return id.startsWith(GROUP_HEADER_DROP_PREFIX)
+    ? id.slice(GROUP_HEADER_DROP_PREFIX.length)
+    : null
+}
+
 export function groupEmptyDropId(groupId: string): string {
   return `${GROUP_EMPTY_DROP_PREFIX}${groupId}`
 }
@@ -231,6 +239,60 @@ export function toggleManualGroupCollapsed(
   return entries.map((entry) =>
     isGroupEntry(entry) && entry.id === groupId ? { ...entry, collapsed: !entry.collapsed } : entry
   )
+}
+
+export interface ManualGroupMoveTarget {
+  /** The group whose block the dragged group lands next to. */
+  targetGroupId: string
+  /** Insert after the target's member block; false inserts before the
+   * target's group entry (matching a drag-down vs drag-up drop). */
+  placeAfter: boolean
+}
+
+/**
+ * Reorder groups by relocating a group's whole block: the group entry plus
+ * every session entry after it up to the next group entry. Membership is
+ * positional, so moving the group entry alone would orphan or misassign its
+ * members — the block moves as one unit, and the collapse state, which lives
+ * on the group entry object, travels with it (untouched entries keep their
+ * object identity). Ungrouped entries before the first group entry are part
+ * of no block, so a group moved across them neither absorbs nor orphans
+ * them. Returns the same reference when nothing would change: unknown group
+ * id, unknown target id, or target === group.
+ */
+export function moveGroup(
+  entries: ManualSessionEntry[],
+  groupId: string,
+  target: ManualGroupMoveTarget
+): ManualSessionEntry[] {
+  const groupIndexOf = (list: ManualSessionEntry[], id: string): number => {
+    for (let index = 0; index < list.length; index++) {
+      const entry = list[index]
+      if (isGroupEntry(entry) && entry.id === id) return index
+    }
+    return -1
+  }
+  // End of the block starting at `start`: the next group entry, or the end
+  // of the array. Session entries never follow another group's header.
+  const blockEndAfter = (list: ManualSessionEntry[], start: number): number => {
+    let end = start + 1
+    while (end < list.length && !isGroupEntry(list[end])) end++
+    return end
+  }
+
+  if (groupId === target.targetGroupId) return entries
+  const from = groupIndexOf(entries, groupId)
+  if (from === -1) return entries
+  if (groupIndexOf(entries, target.targetGroupId) === -1) return entries
+
+  const fromEnd = blockEndAfter(entries, from)
+  const block = entries.slice(from, fromEnd)
+  const without = [...entries.slice(0, from), ...entries.slice(fromEnd)]
+  // The removal shifts the target's position when the dragged block sat
+  // before it — locate it again in the shortened array.
+  const targetStart = groupIndexOf(without, target.targetGroupId)
+  const insertAt = target.placeAfter ? blockEndAfter(without, targetStart) : targetStart
+  return [...without.slice(0, insertAt), ...block, ...without.slice(insertAt)]
 }
 
 export interface ManualMove {

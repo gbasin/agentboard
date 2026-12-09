@@ -10,6 +10,7 @@ import {
   groupEmptyDropId,
   groupHeaderDropId,
   isManualDropTargetId,
+  moveGroup,
   moveManualSession,
   pruneManualSessionOrder,
   renameManualGroup,
@@ -175,6 +176,82 @@ describe('moveManualSession', () => {
     const entries = [g('g1', 'Work', true), s('a'), s('b')]
     const next = moveManualSession(entries, { activeId: 'b', targetGroupId: 'g1', overSessionId: 'a' })
     expect(next[0]).toEqual(g('g1', 'Work', true))
+  })
+})
+
+describe('moveGroup', () => {
+  test('relocates the group entry together with its member block', () => {
+    const entries = [s('a'), g('g1', 'Work'), s('b'), s('c'), g('g2', 'Play'), s('d')]
+    const next = moveGroup(entries, 'g2', { targetGroupId: 'g1', placeAfter: false })
+    expect(next).toEqual([s('a'), g('g2', 'Play'), s('d'), g('g1', 'Work'), s('b'), s('c')])
+    // Positional membership follows the blocks: d belongs to g2, b/c to g1,
+    // and the region-free 'a' stays ungrouped.
+    const regions = buildManualRegions(next)
+    expect(regions.ungroupedIds).toEqual(['a'])
+    expect(regions.groups.map((group) => group.sessionIds)).toEqual([['d'], ['b', 'c']])
+  })
+
+  test('untouched entries keep their identity, so collapse state travels', () => {
+    const entries = [g('g1', 'Work', true), s('a'), g('g2', 'Play'), s('b')]
+    const next = moveGroup(entries, 'g1', { targetGroupId: 'g2', placeAfter: true })
+    expect(next).toEqual([g('g2', 'Play'), s('b'), g('g1', 'Work', true), s('a')])
+    expect(next[2]).toBe(entries[0])
+    expect(next[3]).toBe(entries[1])
+  })
+
+  test('moves downward after the target across non-adjacent groups', () => {
+    const entries = [g('g1'), s('a'), g('g2'), s('b'), s('b2'), g('g3'), s('c')]
+    const next = moveGroup(entries, 'g1', { targetGroupId: 'g3', placeAfter: true })
+    expect(next).toEqual([g('g2'), s('b'), s('b2'), g('g3'), s('c'), g('g1'), s('a')])
+    expect(buildManualRegions(next).groups.map((group) => group.id)).toEqual(['g2', 'g3', 'g1'])
+  })
+
+  test('adjacent swap works in both directions', () => {
+    const entries = [g('g1'), s('a'), g('g2'), s('b')]
+    expect(moveGroup(entries, 'g2', { targetGroupId: 'g1', placeAfter: false }))
+      .toEqual([g('g2'), s('b'), g('g1'), s('a')])
+    expect(moveGroup(entries, 'g1', { targetGroupId: 'g2', placeAfter: true }))
+      .toEqual([g('g2'), s('b'), g('g1'), s('a')])
+  })
+
+  test('first group moves to last and last to first', () => {
+    const entries = [g('g1'), s('a'), g('g2'), s('b'), g('g3'), s('c')]
+    expect(moveGroup(entries, 'g1', { targetGroupId: 'g3', placeAfter: true }))
+      .toEqual([g('g2'), s('b'), g('g3'), s('c'), g('g1'), s('a')])
+    expect(moveGroup(entries, 'g3', { targetGroupId: 'g1', placeAfter: false }))
+      .toEqual([g('g3'), s('c'), g('g1'), s('a'), g('g2'), s('b')])
+  })
+
+  test('ungrouped entries are never absorbed or orphaned at the boundary', () => {
+    const entries = [s('x'), s('y'), g('g1'), s('a'), g('g2'), s('b')]
+    // Moving the last group to the front leaves x/y region-free.
+    const toFront = moveGroup(entries, 'g2', { targetGroupId: 'g1', placeAfter: false })
+    expect(toFront).toEqual([s('x'), s('y'), g('g2'), s('b'), g('g1'), s('a')])
+    expect(buildManualRegions(toFront).ungroupedIds).toEqual(['x', 'y'])
+    // Moving that group back down leaves them region-free too.
+    const back = moveGroup(toFront, 'g2', { targetGroupId: 'g1', placeAfter: true })
+    expect(back).toEqual([s('x'), s('y'), g('g1'), s('a'), g('g2'), s('b')])
+    expect(buildManualRegions(back).ungroupedIds).toEqual(['x', 'y'])
+  })
+
+  test('a single group is a no-op returning the same reference', () => {
+    const entries = [s('a'), g('g1'), s('b')]
+    expect(moveGroup(entries, 'g1', { targetGroupId: 'g1', placeAfter: true })).toBe(entries)
+    expect(moveGroup(entries, 'g1', { targetGroupId: 'g1', placeAfter: false })).toBe(entries)
+  })
+
+  test('unknown group or target ids return the same reference', () => {
+    const entries = [g('g1'), s('a'), g('g2'), s('b')]
+    expect(moveGroup(entries, 'nope', { targetGroupId: 'g2', placeAfter: true })).toBe(entries)
+    expect(moveGroup(entries, 'g1', { targetGroupId: 'nope', placeAfter: false })).toBe(entries)
+  })
+
+  test('empty groups move as their own one-entry block', () => {
+    const entries = [g('g1'), s('a'), g('g2'), g('g3'), s('c')]
+    expect(moveGroup(entries, 'g3', { targetGroupId: 'g1', placeAfter: false }))
+      .toEqual([g('g3'), s('c'), g('g1'), s('a'), g('g2')])
+    expect(moveGroup(entries, 'g2', { targetGroupId: 'g3', placeAfter: true }))
+      .toEqual([g('g1'), s('a'), g('g3'), s('c'), g('g2')])
   })
 })
 

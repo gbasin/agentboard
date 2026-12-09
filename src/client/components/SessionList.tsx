@@ -38,8 +38,10 @@ import {
   buildManualRegions,
   createManualGroup,
   deleteManualGroup,
+  groupHeaderGroupId,
   isGroupEntry,
   isManualDropTargetId,
+  moveGroup,
   moveManualSession,
   pruneManualSessionOrder,
   renameManualGroup,
@@ -523,6 +525,33 @@ export default function SessionList({
             : null
       lastNonActiveOverIdRef.current = null
       if (!overId) {
+        return
+      }
+
+      // Group-header drag: reorder groups, never sessions (the reverse is
+      // true for session drags below — the kinds are branched on
+      // active.data, never inferred from the target). `over` counts only
+      // when it is another group's header, i.e. a group boundary: landing on
+      // a session row, a drop slot or nothing is a no-op. Standard sortable
+      // direction — dragging down past the target inserts after its block,
+      // dragging up inserts before it — computed against the frozen entries
+      // snapshot the user actually aimed at.
+      if (active.data?.current?.kind === 'group-header') {
+        const groupId = groupHeaderGroupId(active.id as string)
+        const targetGroupId = groupHeaderGroupId(overId)
+        if (entriesSnapshot && groupId && targetGroupId && groupId !== targetGroupId) {
+          const groupIds = buildManualRegions(entriesSnapshot).groups.map((group) => group.id)
+          const fromIndex = groupIds.indexOf(groupId)
+          const toIndex = groupIds.indexOf(targetGroupId)
+          if (fromIndex !== -1 && toIndex !== -1) {
+            setManualSessionOrder(
+              moveGroup(entriesSnapshot, groupId, {
+                targetGroupId,
+                placeAfter: fromIndex < toIndex,
+              })
+            )
+          }
+        }
         return
       }
 

@@ -497,6 +497,12 @@ describe('SessionList manual session groups', () => {
       .findAllByProps({ 'data-testid': 'session-card' })
       .map((card) => card.props['data-session-id'])
 
+  // The single DndContext relaying drag events to SessionList.
+  const dndOf = (renderer: TestRenderer.ReactTestRenderer) =>
+    renderer.root.find(
+      (n) => typeof n.props.onDragEnd === 'function' && typeof n.props.onDragStart === 'function'
+    )
+
   afterEach(() => {
     useSettingsStore.setState({ manualSessionOrder: [] })
   })
@@ -688,6 +694,96 @@ describe('SessionList manual session groups', () => {
     ])
     // s1 is new to the order: ungrouped, after the known ungrouped entry.
     expect(rowIds(renderer)).toEqual(['s2', 's1', 's3'])
+    act(() => renderer.unmount())
+  })
+
+  test('dragging a header onto another header reorders groups with their members', () => {
+    const renderer = renderGrouped([
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      { type: 'session', id: 's2' },
+      { type: 'group', id: 'grp-2', label: 'Play', collapsed: true },
+      { type: 'session', id: 's3' },
+    ])
+    // useSortable's default attributes expose the sortable roledescription
+    // for keyboard support, same as the session rows.
+    const headers = renderer.root.findAllByProps({ 'data-testid': 'session-group-header' })
+    expect(headers.map((node) => node.props['data-group-id'])).toEqual(['grp-1', 'grp-2'])
+    expect(headers[0].props['aria-roledescription']).toBe('sortable')
+
+    const dnd = dndOf(renderer)
+    const headerDrag = { data: { current: { kind: 'group-header' } } }
+    act(() => {
+      dnd.props.onDragStart({ active: { id: 'manual-group-header:grp-2', ...headerDrag } })
+    })
+    act(() => {
+      dnd.props.onDragEnd({
+        active: { id: 'manual-group-header:grp-2', ...headerDrag },
+        over: { id: 'manual-group-header:grp-1' },
+      })
+    })
+    // grp-2's entry moved with its member block; the collapsed flag traveled.
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual([
+      { type: 'group', id: 'grp-2', label: 'Play', collapsed: true },
+      { type: 'session', id: 's3' },
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      { type: 'session', id: 's2' },
+    ])
+    act(() => renderer.unmount())
+  })
+
+  test('a header drag landing on a session row does not reorder groups', () => {
+    const renderer = renderGrouped([
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      { type: 'session', id: 's2' },
+      { type: 'group', id: 'grp-2', label: 'Play', collapsed: false },
+      { type: 'session', id: 's3' },
+    ])
+    const dnd = dndOf(renderer)
+    const headerDrag = { data: { current: { kind: 'group-header' } } }
+    act(() => {
+      dnd.props.onDragStart({ active: { id: 'manual-group-header:grp-1', ...headerDrag } })
+    })
+    act(() => {
+      dnd.props.onDragEnd({
+        active: { id: 'manual-group-header:grp-1', ...headerDrag },
+        over: { id: 's3' },
+      })
+    })
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual([
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      { type: 'session', id: 's2' },
+      { type: 'group', id: 'grp-2', label: 'Play', collapsed: false },
+      { type: 'session', id: 's3' },
+    ])
+    act(() => renderer.unmount())
+  })
+
+  test('a session drag onto a header never reorders the groups', () => {
+    const renderer = renderGrouped([
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      { type: 'session', id: 's2' },
+      { type: 'group', id: 'grp-2', label: 'Play', collapsed: false },
+      { type: 'session', id: 's3' },
+    ])
+    const dnd = dndOf(renderer)
+    act(() => {
+      dnd.props.onDragStart({ active: { id: 's1' } })
+    })
+    act(() => {
+      dnd.props.onDragEnd({
+        active: { id: 's1' },
+        over: { id: 'manual-group-header:grp-2' },
+      })
+    })
+    // The session moved into grp-2 (append); the groups themselves kept
+    // their order — the session path is untouched by header sorting.
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual([
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      { type: 'session', id: 's2' },
+      { type: 'group', id: 'grp-2', label: 'Play', collapsed: false },
+      { type: 'session', id: 's3' },
+      { type: 'session', id: 's1' },
+    ])
     act(() => renderer.unmount())
   })
 })

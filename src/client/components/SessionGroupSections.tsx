@@ -6,12 +6,18 @@
  *
  * One DndContext spans every region; each region is its own SortableContext
  * so rows move within and across regions, and group headers plus empty
- * region slots accept drops ("append to that region"). SessionList owns the
- * drag state and the order mutations — the drag events are relayed to it.
+ * region slots accept drops ("append to that region"). Headers are sortable
+ * too: they live in one extra SortableContext holding only header ids, which
+ * wraps the whole tree but is no session row's nearest sortable context —
+ * so dnd-kit's index math never mixes the two kinds (a context only
+ * displaces items when the active drag is one of its own items, and
+ * session-row displacement still comes from the region contexts exactly as
+ * before). SessionList owns the drag state and the order mutations — the
+ * drag events are relayed to it and branched on active.data kind.
  * Under the 'bottom' anchor each region's rows render in reverse and the
  * section sequence mirrors, matching the flat list's bottom anchor.
  */
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { AnimatePresence } from 'motion/react'
 import {
   DndContext,
@@ -24,7 +30,8 @@ import {
   type SensorDescriptor,
   type SensorOptions,
 } from '@dnd-kit/core'
-import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
 import type { Session, SessionKillSource } from '@shared/types'
 import { ChevronDownIcon, ChevronRightIcon, DeleteIcon, Edit05Icon } from './icons'
 import { ICON_SIZE, ROW_ICON_BUTTON_CLASS } from './controlStyles'
@@ -217,6 +224,14 @@ export function SessionGroupSections({
     </div>
   ))
 
+  // Group-header sortable ids in on-screen order (mirrored under 'bottom'),
+  // feeding the header-only SortableContext below. Memoized so dnd-kit does
+  // not treat every render as "items changed" and pin transitions off.
+  const headerItems = useMemo(() => {
+    const ids = regions.groups.map((group) => groupHeaderDropId(group.id))
+    return isBottom ? ids.reverse() : ids
+  }, [regions.groups, isBottom])
+
   return (
     <DndContext
       sensors={sensors}
@@ -226,7 +241,13 @@ export function SessionGroupSections({
       onDragEnd={onDragEnd}
       onDragCancel={onDragCancel}
     >
-      {isBottom ? [...groupBlocks, ungroupedBlock].reverse() : [ungroupedBlock, ...groupBlocks]}
+      {/* Header-only sortable context: headers sort against headers here,
+          sessions keep sorting inside their region contexts — the two index
+          spaces never mix because each useSortable reads its nearest
+          SortableContext (see the file comment). */}
+      <SortableContext items={headerItems} strategy={verticalListSortingStrategy}>
+        {isBottom ? [...groupBlocks, ungroupedBlock].reverse() : [ungroupedBlock, ...groupBlocks]}
+      </SortableContext>
     </DndContext>
   )
 }
@@ -273,7 +294,12 @@ interface ManualGroupHeaderProps {
  * only while expanded. Delete takes a second, confirming click (the same
  * pattern as PresetRow's delete); rename commits on Enter/blur like the
  * session rows' inline rename. The whole header is a drop target that
- * appends a dragged session to the group.
+ * appends a dragged session to the group, and — via useSortable in the
+ * header-only context — a draggable handle for reordering the group itself
+ * (kind: 'group-header'; SessionList branches on it so the two drag kinds
+ * never cross). dnd-kit's default attributes supply role, tabIndex and
+ * aria-roledescription="sortable", keeping keyboard activation on par with
+ * the session rows.
  */
 function ManualGroupHeader({
   groupId,
@@ -285,7 +311,21 @@ function ManualGroupHeader({
   onRenameCommit,
   onDelete,
 }: ManualGroupHeaderProps) {
-  const { setNodeRef, isOver } = useDroppable({ id: groupHeaderDropId(groupId) })
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    isOver,
+    isDragging,
+    transform,
+    transition,
+  } = useSortable({
+    id: groupHeaderDropId(groupId),
+    data: { kind: 'group-header' },
+  })
+  // Same vertical pin as the session rows: a horizontally-tracking header
+  // extends the scroller's overflow and lets wheel flicks drag it sideways.
+  const dndTransform = CSS.Transform.toString(transform ? { ...transform, x: 0 } : transform)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(label)
   const [confirming, setConfirming] = useState(false)
@@ -325,9 +365,17 @@ function ManualGroupHeader({
   return (
     <div
       ref={setNodeRef}
+      {...attributes}
+      {...listeners}
       data-testid="session-group-header"
       data-group-id={groupId}
-      className={`flex items-center gap-1 px-2 pr-3 ${isOver || isDropTarget ? 'ring-1 ring-inset ring-accent/50' : ''}`}
+      style={{
+        ...(dndTransform ? { transform: dndTransform } : {}),
+        ...(transition ? { transition } : {}),
+        zIndex: isDragging ? 10 : undefined,
+        opacity: isDragging ? 0.9 : undefined,
+      }}
+      className={`flex cursor-grab items-center gap-1 px-2 pr-3 ${isOver || isDropTarget ? 'ring-1 ring-inset ring-accent/50' : ''}`}
     >
       {editing ? (
         <input
@@ -347,6 +395,10 @@ function ManualGroupHeader({
               setEditing(false)
             }
           }}
+          // Without this, dragging to select text inside the input arms the
+          // header's dnd-kit PointerSensor on the wrapper (same as the
+          // session rows' rename inputs).
+          onPointerDown={(e) => e.stopPropagation()}
           maxLength={64}
           className="my-1 min-w-0 flex-1 rounded border border-border bg-surface px-1.5 py-0.5 text-xs font-medium text-primary outline-none focus:border-accent"
         />
