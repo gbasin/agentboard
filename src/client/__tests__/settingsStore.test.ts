@@ -210,6 +210,44 @@ describe('command preset helpers', () => {
   })
 })
 
+describe('built-in command presets', () => {
+  test('lists every built-in id exactly once', () => {
+    expect(DEFAULT_PRESETS.map((preset) => preset.id)).toEqual([
+      'claude',
+      'codex',
+      'pi',
+      'grok',
+      'devin',
+      'omp',
+      'antigravity',
+      'kimi',
+    ])
+    expect(new Set(DEFAULT_PRESETS.map((preset) => preset.id)).size).toBe(DEFAULT_PRESETS.length)
+  })
+
+  test('kimi is a launch-only built-in without an agentType', () => {
+    const kimi = DEFAULT_PRESETS.find((preset) => preset.id === 'kimi')
+    expect(kimi).toEqual({
+      id: 'kimi',
+      label: 'Kimi',
+      command: 'kimi',
+      isBuiltIn: true,
+    })
+    expect(isValidPreset(kimi)).toBe(true)
+    // The kimi icon id is accepted on custom presets even though it is not
+    // part of the AgentType union (client-side icon id only).
+    expect(
+      isValidPreset({
+        id: 'custom-kimi',
+        label: 'Mine',
+        command: 'kimi --help',
+        isBuiltIn: false,
+        agentType: 'kimi',
+      }),
+    ).toBe(true)
+  })
+})
+
 describe('command preset actions', () => {
   test('updates preset command', () => {
     useSettingsStore.setState({

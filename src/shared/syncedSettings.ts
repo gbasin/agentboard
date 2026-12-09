@@ -90,6 +90,9 @@ const AGENT_TYPES: readonly string[] = [
   'antigravity',
   'grok',
   'omp',
+  // Client-side icon id only (custom-preset Kimi glyph); no detection adapter
+  // infers it, so it is not part of the AgentType union in types.ts.
+  'kimi',
 ]
 
 function isBoolean(value: unknown): boolean {

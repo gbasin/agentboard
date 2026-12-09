@@ -63,6 +63,9 @@ export const DEFAULT_PRESETS: CommandPreset[] = [
   { id: 'devin', label: 'Devin', command: 'devin', isBuiltIn: true, agentType: 'devin' },
   { id: 'omp', label: 'OMP', command: 'omp', isBuiltIn: true, agentType: 'omp' },
   ANTIGRAVITY_PRESET,
+  // Icon + launch only: no detection adapter infers kimi yet, so no agentType;
+  // the glyph resolves through AgentIcon's command-prefix match.
+  { id: 'kimi', label: 'Kimi', command: 'kimi', isBuiltIn: true },
 ]
 
 // Validation and helper functions
@@ -74,7 +77,7 @@ export function isValidPreset(p: unknown): p is CommandPreset {
     typeof obj.label === 'string' && obj.label.trim().length >= 1 && obj.label.length <= 64 &&
     typeof obj.command === 'string' && obj.command.trim().length >= 1 && obj.command.length <= 1024 &&
     typeof obj.isBuiltIn === 'boolean' &&
-    (obj.agentType === undefined || obj.agentType === 'claude' || obj.agentType === 'codex' || obj.agentType === 'pi' || obj.agentType === 'devin' || obj.agentType === 'grok' || obj.agentType === 'antigravity' || obj.agentType === 'omp' || obj.agentType === 'claude-rp')
+    (obj.agentType === undefined || obj.agentType === 'claude' || obj.agentType === 'codex' || obj.agentType === 'pi' || obj.agentType === 'devin' || obj.agentType === 'grok' || obj.agentType === 'antigravity' || obj.agentType === 'omp' || obj.agentType === 'claude-rp' || obj.agentType === 'kimi')
   )
 }
 

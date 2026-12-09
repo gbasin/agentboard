@@ -89,6 +89,21 @@ function GrokIcon({ className }: { className?: string }) {
   )
 }
 
+function KimiIcon({ className }: { className?: string }) {
+  // Kimi (Moonshot) glyph: a simple crescent moon opening to the right,
+  // drawn on a 24x24 grid to match the weight of the other brand marks.
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M16.5 3A9 9 0 0 0 16.5 21A11 11 0 0 1 16.5 3Z" />
+    </svg>
+  )
+}
+
 function AntigravityIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="10 12 92 92" fill="currentColor" className={className} aria-hidden="true">
@@ -132,6 +147,7 @@ const iconPrefixes: [string, IconComponent][] = [
   ['pi', PiIcon],
   ['devin', DevinIcon],
   ['grok', GrokIcon],
+  ['kimi', KimiIcon],
 ]
 
 export default function AgentIcon({

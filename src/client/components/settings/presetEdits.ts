@@ -11,8 +11,13 @@ export const PRESET_COMMAND_MAX = 1024
 
 export type PresetField = 'label' | 'command'
 
-/** Icon choices for custom presets; '' is the generic terminal icon. */
-export const PRESET_ICON_OPTIONS: ReadonlyArray<{ value: AgentType | ''; label: string }> = [
+/** Icon choices for custom presets; '' is the generic terminal icon.
+ * 'kimi' is a client-side icon id only: no detection adapter infers it, so it
+ * never joins the AgentType union (see AgentIcon's command-prefix match). */
+export const PRESET_ICON_OPTIONS: ReadonlyArray<{
+  value: AgentType | '' | 'kimi'
+  label: string
+}> = [
   { value: '', label: 'Terminal' },
   { value: 'claude', label: 'Claude' },
   { value: 'codex', label: 'Codex' },
@@ -21,6 +26,7 @@ export const PRESET_ICON_OPTIONS: ReadonlyArray<{ value: AgentType | ''; label: 
   { value: 'grok', label: 'Grok' },
   { value: 'antigravity', label: 'Antigravity' },
   { value: 'omp', label: 'OMP' },
+  { value: 'kimi', label: 'Kimi' },
 ]
 
 export function validatePresetField(field: PresetField, value: string): string | null {

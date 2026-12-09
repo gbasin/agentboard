@@ -85,6 +85,25 @@ describe('AgentIcon', () => {
     expect(icon.props.className).toBe('icon')
   })
 
+  test('renders Moonshot icon based on the kimi command', () => {
+    const renderer = TestRenderer.create(
+      <AgentIcon command="kimi --help" className="icon" />
+    )
+
+    const icon = renderer.root.findByProps({ viewBox: '0 0 24 24' })
+    expect(icon.props.className).toBe('icon')
+  })
+
+  test('renders Moonshot icon for a kimi preset without an agentType', () => {
+    // Built-in kimi preset shape: launch-only, no agentType; the glyph must
+    // resolve from the command prefix alone.
+    const renderer = TestRenderer.create(
+      <AgentIcon command="kimi" className="icon" />
+    )
+
+    expect(renderer.root.findByProps({ viewBox: '0 0 24 24' })).toBeTruthy()
+  })
+
   test('falls back to terminal icon for unknown agent', () => {
     const renderer = TestRenderer.create(
       <AgentIcon command="bash" className="fallback" />

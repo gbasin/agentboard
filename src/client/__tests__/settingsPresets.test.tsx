@@ -4,6 +4,7 @@ import { PresetsTable } from '../components/settings/PresetsTable'
 import {
   isCompletePreset,
   patchPreset,
+  PRESET_ICON_OPTIONS,
   validatePresetField,
 } from '../components/settings/presetEdits'
 import {
@@ -82,6 +83,11 @@ describe('PresetsTable', () => {
     expect(root.findAll((node) => node.props['aria-label'] === 'Delete Claude')).toHaveLength(0)
     expect(button(root, 'Delete Mine')).toBeTruthy()
     expect(root.findAll((node) => node.type === 'select')).toHaveLength(1)
+  })
+
+  test('offers a Kimi icon choice for custom presets', () => {
+    expect(PRESET_ICON_OPTIONS.map((option) => option.value)).toContain('kimi')
+    expect(PRESET_ICON_OPTIONS.find((option) => option.value === 'kimi')?.label).toBe('Kimi')
   })
 
   test('default radio writes immediately', () => {
