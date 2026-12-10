@@ -8,6 +8,10 @@ import type { AgentType } from '@shared/types'
 interface AgentIconProps {
   agentType?: AgentType
   command?: string
+  /** Session name fallback: lets fork conventions like "- Kimi" suffixes pick
+   *  up a brand glyph for sessions that have no agentType/command (discovered
+   *  sessions with no detection adapter). */
+  sessionName?: string
   className?: string
 }
 
@@ -153,6 +157,7 @@ const iconPrefixes: [string, IconComponent][] = [
 export default function AgentIcon({
   agentType,
   command,
+  sessionName,
   className = '',
 }: AgentIconProps) {
   const key = (agentType || command?.split(' ')[0] || '').toLowerCase()
@@ -161,6 +166,10 @@ export default function AgentIcon({
     if (key.startsWith(prefix)) {
       return <Icon className={className} />
     }
+  }
+
+  if (sessionName && sessionName.toLowerCase().includes('kimi')) {
+    return <KimiIcon className={className} />
   }
 
   return <TerminalIcon className={className} />

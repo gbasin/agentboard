@@ -104,6 +104,16 @@ describe('AgentIcon', () => {
     expect(renderer.root.findByProps({ viewBox: '0 0 24 24' })).toBeTruthy()
   })
 
+  test('renders Moonshot icon from session name when no agentType/command', () => {
+    // Discovered sessions carry no command; the owner's "- Kimi" naming
+    // convention should still pick up the glyph via the sessionName fallback.
+    const renderer = TestRenderer.create(
+      <AgentIcon sessionName="Wardogs-Kimi" className="icon" />
+    )
+
+    expect(renderer.root.findByProps({ viewBox: '0 0 24 24' })).toBeTruthy()
+  })
+
   test('falls back to terminal icon for unknown agent', () => {
     const renderer = TestRenderer.create(
       <AgentIcon command="bash" className="fallback" />

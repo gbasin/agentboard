@@ -34,3 +34,4 @@ playwright-activity-report
 # Local planning-tool output and scratch space
 .pl4n/
 tmp/
+bin/

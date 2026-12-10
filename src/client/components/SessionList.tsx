@@ -653,6 +653,15 @@ export default function SessionList({
 
   const handleCreateGroup = useCallback(() => {
     setManualSessionOrder(createManualGroup(manualSessionOrder, 'New group'))
+    // New groups render at the end of the entries list, below every session
+    // card — on long boards the click otherwise looks like a no-op. Bring the
+    // fresh header into view.
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        const headers = document.querySelectorAll('[data-testid="session-group-header"]')
+        headers[headers.length - 1]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      })
+    }
   }, [manualSessionOrder, setManualSessionOrder])
 
   const handleToggleGroup = useCallback((groupId: string) => {
