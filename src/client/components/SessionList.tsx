@@ -36,18 +36,23 @@ import { SessionGroupSections } from './SessionGroupSections'
 import {
   assignSessionsToRegions,
   buildManualRegions,
+  buildManualSequence,
   createManualGroup,
   deleteManualGroup,
+  groupEmptyGroupId,
+  groupHeaderDropId,
   groupHeaderGroupId,
   isGroupEntry,
   isManualDropTargetId,
   moveGroup,
+  moveGroupToEntry,
   moveManualSession,
   pruneManualSessionOrder,
   renameManualGroup,
   resolveManualDrop,
   toggleManualGroupCollapsed,
   flatManualSessionOrder,
+  UNGROUPED_EMPTY_DROP_ID,
   type ManualSessionEntry,
 } from './sessionGroups'
 
@@ -230,6 +235,17 @@ export default function SessionList({
   const [dragOrderSnapshot, setDragOrderSnapshot] = useState<string[] | null>(null)
   const [dragEntriesSnapshot, setDragEntriesSnapshot] = useState<ManualSessionEntry[] | null>(null)
   const lastNonActiveOverIdRef = useRef<string | null>(null)
+  // Grouped drags relocate rows across region chunks (the dragged row, and
+  // rows whose positional membership a header drag shifts). Those rows must
+  // unmount from their old chunk without an exit animation — the drag-state
+  // re-renders land mid-exit, reset the exiting copy's opacity, and leave a
+  // half-exited duplicate in the DOM forever. A short window after each
+  // grouped commit disables row exits entirely.
+  const [suppressRowExits, setSuppressRowExits] = useState(false)
+  const suppressRowExitsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (suppressRowExitsTimerRef.current) clearTimeout(suppressRowExitsTimerRef.current)
+  }, [])
 
   // Keep the selected row visible when selection changes (keyboard nav,
   // auto-select after kill, persisted selection on reload). A hibernating
@@ -365,6 +381,13 @@ export default function SessionList({
     })
     return assignSessionsToRegions(ordered, getSessionOrderKey, regions)
   }, [manualGroupsExist, entriesForRender, filteredSessions, sessionSortDirection])
+
+  // The visible sequence in entries order: session rows and group headers as
+  // siblings, rendered exactly where their entries sit in the array.
+  const groupedItems = useMemo(
+    () => (groupedRegions ? buildManualSequence(entriesForRender, groupedRegions, getSessionOrderKey) : null),
+    [groupedRegions, entriesForRender]
+  )
 
   // Track sessions that became visible due to filter changes (for entry animation)
   const prevFilteredIdsRef = useRef<Set<string>>(new Set(filteredSessions.map((s) => s.id)))
@@ -528,30 +551,90 @@ export default function SessionList({
         return
       }
 
-      // Group-header drag: reorder groups, never sessions (the reverse is
-      // true for session drags below — the kinds are branched on
-      // active.data, never inferred from the target). `over` counts only
-      // when it is another group's header, i.e. a group boundary: landing on
-      // a session row, a drop slot or nothing is a no-op. Standard sortable
-      // direction — dragging down past the target inserts after its block,
-      // dragging up inserts before it — computed against the frozen entries
-      // snapshot the user actually aimed at.
+      // Every grouped commit below relocates rows across region chunks —
+      // arm the exit-suppression window alongside the order write.
+      const commitGroupedOrder = (next: ManualSessionEntry[]) => {
+        setManualSessionOrder(next)
+        setSuppressRowExits(true)
+        if (suppressRowExitsTimerRef.current) clearTimeout(suppressRowExitsTimerRef.current)
+        suppressRowExitsTimerRef.current = setTimeout(
+          () => setSuppressRowExits(false),
+          EXIT_DURATION + 50
+        )
+      }
+
+      // Group-header drag: relocate the group's whole block, never sessions
+      // (the reverse is true for session drags below — the kinds are
+      // branched on active.data, never inferred from the target). Over
+      // another header it reorders between groups; over a session row or a
+      // slot it places the block at that entries position (top of list,
+      // above/below a session, or after an empty group). Standard sortable
+      // direction — dragging down past the target inserts after it, dragging
+      // up inserts before it — computed against the frozen entries snapshot
+      // and the logical (unreversed) sequence, the same lookup the flat list
+      // performs, so the bottom anchor needs no translation.
       if (active.data?.current?.kind === 'group-header') {
         const groupId = groupHeaderGroupId(active.id as string)
+        if (!entriesSnapshot || !groupId) {
+          return
+        }
         const targetGroupId = groupHeaderGroupId(overId)
-        if (entriesSnapshot && groupId && targetGroupId && groupId !== targetGroupId) {
+        if (targetGroupId) {
+          if (targetGroupId === groupId) {
+            return
+          }
           const groupIds = buildManualRegions(entriesSnapshot).groups.map((group) => group.id)
           const fromIndex = groupIds.indexOf(groupId)
           const toIndex = groupIds.indexOf(targetGroupId)
           if (fromIndex !== -1 && toIndex !== -1) {
-            setManualSessionOrder(
+            commitGroupedOrder(
               moveGroup(entriesSnapshot, groupId, {
                 targetGroupId,
                 placeAfter: fromIndex < toIndex,
               })
             )
           }
+          return
         }
+        if (overId === UNGROUPED_EMPTY_DROP_ID) {
+          // The top-of-list slot: the block becomes the first entries span.
+          commitGroupedOrder(
+            moveGroupToEntry(entriesSnapshot, groupId, { anchorKey: null, placeAfter: false })
+          )
+          return
+        }
+        const slotGroupId = groupEmptyGroupId(overId)
+        if (slotGroupId) {
+          // The slot renders at the end of that group's member block.
+          if (slotGroupId !== groupId) {
+            commitGroupedOrder(
+              moveGroup(entriesSnapshot, groupId, { targetGroupId: slotGroupId, placeAfter: true })
+            )
+          }
+          return
+        }
+        // A session row: anchor the block at that row's entry. The rows'
+        // logical order is the rendered sequence — groupedItems is frozen
+        // with the snapshot during the drag.
+        const orderKeyOf = (rowId: string): string => {
+          const session = sortedSessions.find((s) => s.id === rowId)
+          return session ? getSessionOrderKey(session) : rowId
+        }
+        const logicalIds = (groupedItems ?? []).flatMap((item) =>
+          item.kind === 'session'
+            ? [item.session.id]
+            : item.kind === 'group-header'
+              ? [groupHeaderDropId(item.groupId)]
+              : []
+        )
+        const fromIndex = logicalIds.indexOf(active.id as string)
+        const toIndex = logicalIds.indexOf(overId)
+        commitGroupedOrder(
+          moveGroupToEntry(entriesSnapshot, groupId, {
+            anchorKey: orderKeyOf(overId),
+            placeAfter: fromIndex !== -1 && toIndex !== -1 && fromIndex < toIndex,
+          })
+        )
         return
       }
 
@@ -575,18 +658,16 @@ export default function SessionList({
             : (active.id as string)
           // Match the drop indicator's direction for sessions crossing into
           // a region they are not a member of: compare the rows' positions
-          // in the rendered (frozen) region order.
-          const renderedKeys = groupedRegions
-            ? [
-              ...groupedRegions.ungrouped.map((s) => getSessionOrderKey(s)),
-              ...groupedRegions.groups.flatMap((g) => g.sessions.map((s) => getSessionOrderKey(s))),
-            ]
-            : []
+          // in the rendered (frozen) sequence — entries order, with sessions
+          // new to the order array after every entry.
+          const renderedKeys = (groupedItems ?? []).flatMap((item) =>
+            item.kind === 'session' ? [getSessionOrderKey(item.session)] : []
+          )
           const renderedActive = renderedKeys.indexOf(activeKey)
           const renderedOver = decision.overSessionId
             ? renderedKeys.indexOf(decision.overSessionId)
             : -1
-          setManualSessionOrder(
+          commitGroupedOrder(
             moveManualSession(entriesSnapshot, {
               activeId: activeKey,
               targetGroupId: decision.targetGroupId,
@@ -634,7 +715,7 @@ export default function SessionList({
     [
       dragEntriesSnapshot,
       displaySessions,
-      groupedRegions,
+      groupedItems,
       manualGroupsExist,
       sortedSessions,
       sessionSortMode,
@@ -782,14 +863,15 @@ export default function SessionList({
           </motion.span>
         </div>
       </div>
-      {groupedRegions && (
+      {groupedItems && (
         <SessionGroupSections
           anchor={anchor}
-          regions={groupedRegions}
+          items={groupedItems}
           prefersReducedMotion={prefersReducedMotion}
           useSafariLayoutFallback={useSafariLayoutFallback}
           exitDuration={EXIT_DURATION}
           newIds={animatedNewIds}
+          suppressRowExits={suppressRowExits}
           selectedSessionId={selectedSessionId}
           editingSessionId={editingSessionId}
           sensors={sensors}

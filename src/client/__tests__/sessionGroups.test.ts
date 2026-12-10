@@ -3,6 +3,7 @@ import type { Session } from '@shared/types'
 import {
   assignSessionsToRegions,
   buildManualRegions,
+  buildManualSequence,
   createManualGroup,
   deleteManualGroup,
   flatManualSessionOrder,
@@ -11,6 +12,7 @@ import {
   groupHeaderDropId,
   isManualDropTargetId,
   moveGroup,
+  moveGroupToEntry,
   moveManualSession,
   pruneManualSessionOrder,
   renameManualGroup,
@@ -85,6 +87,179 @@ describe('assignSessionsToRegions', () => {
     expect(assigned.groups).toHaveLength(1)
     expect(assigned.groups[0]?.label).toBe('Work')
     expect(assigned.groups[0]?.sessions.map((session) => session.id)).toEqual(['b'])
+  })
+})
+
+describe('buildManualSequence', () => {
+  const getKey = (session: { id: string }) => session.id
+  const make = (id: string) => ({ ...baseSession, id })
+
+  test('renders groups at their entries position, interleaved between sessions', () => {
+    // g2's entry sits between g1's members and its own, so the Play section
+    // lands between Work's rows. The ungrouped span is empty, so its drop
+    // slot leads the sequence.
+    const entries = [g('g1', 'Work'), s('b'), s('c'), g('g2', 'Play'), s('d'), s('e')]
+    const assigned = assignSessionsToRegions(
+      [make('b'), make('c'), make('d'), make('e')],
+      getKey,
+      buildManualRegions(entries)
+    )
+    expect(buildManualSequence(entries, assigned, getKey)).toEqual([
+      { kind: 'ungrouped-slot' },
+      { kind: 'group-header', groupId: 'g1', label: 'Work', collapsed: false, sessionCount: 2 },
+      { kind: 'session', session: make('b') },
+      { kind: 'session', session: make('c') },
+      { kind: 'group-header', groupId: 'g2', label: 'Play', collapsed: false, sessionCount: 2 },
+      { kind: 'session', session: make('d') },
+      { kind: 'session', session: make('e') },
+    ])
+  })
+
+  test('sessions before the first group entry render above it', () => {
+    const entries = [s('a'), g('g1', 'Work'), s('b')]
+    const assigned = assignSessionsToRegions(
+      [make('a'), make('b')],
+      getKey,
+      buildManualRegions(entries)
+    )
+    expect(buildManualSequence(entries, assigned, getKey)).toEqual([
+      { kind: 'session', session: make('a') },
+      { kind: 'group-header', groupId: 'g1', label: 'Work', collapsed: false, sessionCount: 1 },
+      { kind: 'session', session: make('b') },
+    ])
+  })
+
+  test('sessions new to the order render after every entry, at the very end', () => {
+    const entries = [g('g1', 'Work'), s('b')]
+    const assigned = assignSessionsToRegions(
+      [make('b'), make('x')],
+      getKey,
+      buildManualRegions(entries)
+    )
+    expect(buildManualSequence(entries, assigned, getKey)).toEqual([
+      { kind: 'ungrouped-slot' },
+      { kind: 'group-header', groupId: 'g1', label: 'Work', collapsed: false, sessionCount: 1 },
+      { kind: 'session', session: make('b') },
+      { kind: 'session', session: make('x'), trailing: true },
+    ])
+  })
+
+  test('entry-backed ungrouped rows keep the top; only unknown sessions trail', () => {
+    const entries = [s('a'), g('g1', 'Work'), s('b')]
+    const assigned = assignSessionsToRegions(
+      [make('a'), make('b'), make('x')],
+      getKey,
+      buildManualRegions(entries)
+    )
+    expect(buildManualSequence(entries, assigned, getKey)).toEqual([
+      { kind: 'session', session: make('a') },
+      { kind: 'group-header', groupId: 'g1', label: 'Work', collapsed: false, sessionCount: 1 },
+      { kind: 'session', session: make('b') },
+      { kind: 'session', session: make('x'), trailing: true },
+    ])
+  })
+
+  test('collapsed groups skip their member rows but keep the count', () => {
+    const entries = [s('a'), g('g1', 'Work', true), s('b'), g('g2', 'Play'), s('c')]
+    const assigned = assignSessionsToRegions(
+      [make('a'), make('b'), make('c')],
+      getKey,
+      buildManualRegions(entries)
+    )
+    expect(buildManualSequence(entries, assigned, getKey)).toEqual([
+      { kind: 'session', session: make('a') },
+      { kind: 'group-header', groupId: 'g1', label: 'Work', collapsed: true, sessionCount: 1 },
+      { kind: 'group-header', groupId: 'g2', label: 'Play', collapsed: false, sessionCount: 1 },
+      { kind: 'session', session: make('c') },
+    ])
+  })
+
+  test('an empty ungrouped span and an expanded empty group show their slots', () => {
+    const entries = [g('g1', 'Work'), s('b'), g('g2', 'Play')]
+    const assigned = assignSessionsToRegions([make('b')], getKey, buildManualRegions(entries))
+    expect(buildManualSequence(entries, assigned, getKey)).toEqual([
+      { kind: 'ungrouped-slot' },
+      { kind: 'group-header', groupId: 'g1', label: 'Work', collapsed: false, sessionCount: 1 },
+      { kind: 'session', session: make('b') },
+      { kind: 'group-header', groupId: 'g2', label: 'Play', collapsed: false, sessionCount: 0 },
+      { kind: 'group-slot', groupId: 'g2' },
+    ])
+  })
+
+  test('a group whose visible members are all filtered out shows its slot', () => {
+    const entries = [g('g1', 'Work'), s('b')]
+    const assigned = assignSessionsToRegions([], getKey, buildManualRegions(entries))
+    expect(buildManualSequence(entries, assigned, getKey)).toEqual([
+      { kind: 'ungrouped-slot' },
+      { kind: 'group-header', groupId: 'g1', label: 'Work', collapsed: false, sessionCount: 0 },
+      { kind: 'group-slot', groupId: 'g1' },
+    ])
+  })
+})
+
+describe('moveGroupToEntry', () => {
+  test('places a group at the very top of the list', () => {
+    const entries = [s('a'), g('g1'), s('b'), g('g2'), s('c')]
+    const next = moveGroupToEntry(entries, 'g2', { anchorKey: null, placeAfter: false })
+    expect(next).toEqual([g('g2'), s('c'), s('a'), g('g1'), s('b')])
+    // Membership follows position: 'a' sat before g1's entry and now sits
+    // inside g2's block, so the ungrouped span is gone.
+    const regions = buildManualRegions(next)
+    expect(regions.ungroupedIds).toEqual([])
+    expect(regions.groups.map((group) => group.sessionIds)).toEqual([['c', 'a'], ['b']])
+  })
+
+  test('places a group above a session entry; the entries it lands in front of follow position', () => {
+    const entries = [s('a'), s('b'), g('g1'), s('c'), g('g2'), s('d')]
+    const next = moveGroupToEntry(entries, 'g2', { anchorKey: 'b', placeAfter: false })
+    expect(next).toEqual([s('a'), g('g2'), s('d'), s('b'), g('g1'), s('c')])
+    // 'b' now sits between g2's entry and g1's, so it is g2's member.
+    const regions = buildManualRegions(next)
+    expect(regions.ungroupedIds).toEqual(['a'])
+    expect(regions.groups.map((group) => group.sessionIds)).toEqual([['d', 'b'], ['c']])
+  })
+
+  test('places a group below a session entry, between another group members', () => {
+    const entries = [g('g1'), s('a'), s('b'), g('g2'), s('c')]
+    const next = moveGroupToEntry(entries, 'g2', { anchorKey: 'a', placeAfter: true })
+    expect(next).toEqual([g('g1'), s('a'), g('g2'), s('c'), s('b')])
+    expect(buildManualRegions(next).groups.map((group) => group.sessionIds)).toEqual([
+      ['a'],
+      ['c', 'b'],
+    ])
+  })
+
+  test('a member-key anchor is a no-op returning the same reference', () => {
+    const entries = [g('g1'), s('a'), s('b')]
+    expect(moveGroupToEntry(entries, 'g1', { anchorKey: 'a', placeAfter: false })).toBe(entries)
+    expect(moveGroupToEntry(entries, 'g1', { anchorKey: 'b', placeAfter: true })).toBe(entries)
+  })
+
+  test('an anchor key with no entry anchors at the ends of the list', () => {
+    // Rows new to the order render after every entry: above the anchor is
+    // the very top, below it the very end.
+    const entries = [g('g1'), s('a'), g('g2'), s('b')]
+    expect(moveGroupToEntry(entries, 'g2', { anchorKey: 'brand-new', placeAfter: false }))
+      .toEqual([g('g2'), s('b'), g('g1'), s('a')])
+    // Dragging downward past an unknown row pushes the block to the end.
+    expect(moveGroupToEntry(entries, 'g1', { anchorKey: 'brand-new', placeAfter: true }))
+      .toEqual([g('g2'), s('b'), g('g1'), s('a')])
+    // The last block dropping below the unknown rows stays put.
+    expect(moveGroupToEntry(entries, 'g2', { anchorKey: 'brand-new', placeAfter: true }))
+      .toEqual([g('g1'), s('a'), g('g2'), s('b')])
+  })
+
+  test('unknown group id returns the same reference', () => {
+    const entries = [g('g1'), s('a')]
+    expect(moveGroupToEntry(entries, 'nope', { anchorKey: null, placeAfter: false })).toBe(entries)
+    expect(moveGroupToEntry(entries, 'nope', { anchorKey: 'a', placeAfter: true })).toBe(entries)
+  })
+
+  test('collapse state and labels travel with the moved block', () => {
+    const entries = [s('a'), g('g1', 'Work', true), s('b'), s('c')]
+    const next = moveGroupToEntry(entries, 'g1', { anchorKey: null, placeAfter: false })
+    expect(next).toEqual([g('g1', 'Work', true), s('b'), s('c'), s('a')])
+    expect(next[0]).toBe(entries[1])
   })
 })
 
@@ -176,6 +351,39 @@ describe('moveManualSession', () => {
     const entries = [g('g1', 'Work', true), s('a'), s('b')]
     const next = moveManualSession(entries, { activeId: 'b', targetGroupId: 'g1', overSessionId: 'a' })
     expect(next[0]).toEqual(g('g1', 'Work', true))
+  })
+
+  test('dropping between a group header and its first member joins the group', () => {
+    const entries = [s('x'), g('g1'), s('a'), s('b')]
+    const next = moveManualSession(entries, { activeId: 'x', targetGroupId: 'g1', overSessionId: 'a' })
+    expect(next).toEqual([g('g1'), s('x'), s('a'), s('b')])
+    // The ungrouped span is now empty; x renders under g1's header.
+    expect(buildManualRegions(next).ungroupedIds).toEqual([])
+    expect(buildManualRegions(next).groups[0]?.sessionIds).toEqual(['x', 'a', 'b'])
+  })
+
+  test('dropping after the last member of a group stays in that group', () => {
+    const entries = [g('g1'), s('a'), s('b'), g('g2'), s('c')]
+    const next = moveManualSession(entries, {
+      activeId: 'c',
+      targetGroupId: 'g1',
+      overSessionId: 'b',
+      placeAfter: true,
+    })
+    expect(next).toEqual([g('g1'), s('a'), s('b'), s('c'), g('g2')])
+    // c's entry sits before g2's entry, so it is g1's member positionally —
+    // the drop never leaks into the following group.
+    expect(buildManualRegions(next).groups.map((group) => group.sessionIds)).toEqual([
+      ['a', 'b', 'c'],
+      [],
+    ])
+  })
+
+  test('dropping above the first session with no group before it lands ungrouped at the top', () => {
+    const entries = [s('a'), s('b'), g('g1'), s('c')]
+    const next = moveManualSession(entries, { activeId: 'c', targetGroupId: null, overSessionId: 'a' })
+    expect(next).toEqual([s('c'), s('a'), s('b'), g('g1')])
+    expect(buildManualRegions(next).ungroupedIds).toEqual(['c', 'a', 'b'])
   })
 })
 

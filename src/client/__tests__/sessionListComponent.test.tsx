@@ -512,8 +512,9 @@ describe('SessionList manual session groups', () => {
     const header = renderer.root.findByProps({ 'data-testid': 'session-group-header' })
     expect(header.props['data-group-id']).toBe('grp-1')
 
-    // Rows keep their region order: ungrouped first, then the group's.
-    expect(rowIds(renderer)).toEqual(['s1', 's2', 's3'])
+    // Rows keep their region order: the entry-backed ungrouped span is
+    // empty, so the group renders on top; s1 is new to the order and trails.
+    expect(rowIds(renderer)).toEqual(['s2', 's3', 's1'])
     act(() => renderer.unmount())
   })
 
@@ -575,7 +576,7 @@ describe('SessionList manual session groups', () => {
     })
     const order = useSettingsStore.getState().manualSessionOrder
     expect(order[0]).toEqual({ type: 'group', id: 'grp-1', label: 'Deep work', collapsed: false })
-    expect(rowIds(renderer)).toEqual(['s1', 's2', 's3'])
+    expect(rowIds(renderer)).toEqual(['s2', 's3', 's1'])
     act(() => renderer.unmount())
   })
 
@@ -628,12 +629,73 @@ describe('SessionList manual session groups', () => {
     act(() => {
       dnd().props.onDragEnd({ active: { id: 's1' }, over: { id: 's3' } })
     })
+    // s1 is new to the order and renders below s3, so dragging up onto s3
+    // takes the slot above it (the same move the flat list makes).
     expect(useSettingsStore.getState().manualSessionOrder).toEqual([
       { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
       { type: 'session', id: 's2' },
-      { type: 'session', id: 's3' },
       { type: 'session', id: 's1' },
+      { type: 'session', id: 's3' },
     ])
+    // The rendered sequence must match the committed entries exactly — no
+    // stale copy of s1 in its old chunk, no duplicates.
+    const rows = rowIds(renderer)
+    expect(rows).toEqual(['s2', 's1', 's3'])
+    expect(new Set(rows).size).toBe(rows.length)
+    act(() => renderer.unmount())
+  })
+
+  test('a drag onto a group header re-renders the exact entries sequence (live repro)', () => {
+    // Live QA board shape: every visible session is entry-backed, the drag
+    // moves the FIRST ungrouped row into the group, and the DOM previously
+    // kept a half-exited duplicate of it in the old span forever.
+    useSettingsStore.setState({
+      sessionSortMode: 'manual',
+      manualSessionOrder: [
+        { type: 'session', id: 's2' },
+        { type: 'session', id: 's3' },
+        { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      ] as ManualOrder,
+    })
+    const sessions = [
+      makeSession({ id: 's2', name: 'first' }),
+      makeSession({ id: 's3', name: 'second' }),
+    ]
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(
+        <SessionList
+          sessions={sessions}
+          selectedSessionId={null}
+          loading={false}
+          error={null}
+          onSelect={() => {}}
+          onRename={() => {}}
+        />
+      )
+    })
+    expect(rowIds(renderer)).toEqual(['s2', 's3'])
+    const dnd = () =>
+      renderer.root.find(
+        (n) => typeof n.props.onDragEnd === 'function' && typeof n.props.onDragStart === 'function'
+      )
+    act(() => {
+      dnd().props.onDragStart({ active: { id: 's2' } })
+    })
+    act(() => {
+      dnd().props.onDragEnd({
+        active: { id: 's2' },
+        over: { id: 'manual-group-header:grp-1' },
+      })
+    })
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual([
+      { type: 'session', id: 's3' },
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      { type: 'session', id: 's2' },
+    ])
+    const rows = rowIds(renderer)
+    expect(rows).toEqual(['s3', 's2'])
+    expect(new Set(rows).size).toBe(rows.length)
     act(() => renderer.unmount())
   })
 
@@ -686,14 +748,14 @@ describe('SessionList manual session groups', () => {
     act(() => renderer.unmount())
   })
 
-  test('sessions absent from the order render at the end of the ungrouped region', () => {
+  test('sessions absent from the order render at the end of the sequence', () => {
     const renderer = renderGrouped([
       { type: 'session', id: 's2' },
       { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
       { type: 'session', id: 's3' },
     ])
-    // s1 is new to the order: ungrouped, after the known ungrouped entry.
-    expect(rowIds(renderer)).toEqual(['s2', 's1', 's3'])
+    // s1 is new to the order: after every entry, at the very end.
+    expect(rowIds(renderer)).toEqual(['s2', 's3', 's1'])
     act(() => renderer.unmount())
   })
 
@@ -731,7 +793,7 @@ describe('SessionList manual session groups', () => {
     act(() => renderer.unmount())
   })
 
-  test('a header drag landing on a session row does not reorder groups', () => {
+  test('a header drag onto a session row places the block at that entries slot', () => {
     const renderer = renderGrouped([
       { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
       { type: 'session', id: 's2' },
@@ -743,6 +805,7 @@ describe('SessionList manual session groups', () => {
     act(() => {
       dnd.props.onDragStart({ active: { id: 'manual-group-header:grp-1', ...headerDrag } })
     })
+    // Dragging down past s3 inserts grp-1's block after it.
     act(() => {
       dnd.props.onDragEnd({
         active: { id: 'manual-group-header:grp-1', ...headerDrag },
@@ -750,11 +813,226 @@ describe('SessionList manual session groups', () => {
       })
     })
     expect(useSettingsStore.getState().manualSessionOrder).toEqual([
-      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
-      { type: 'session', id: 's2' },
       { type: 'group', id: 'grp-2', label: 'Play', collapsed: false },
       { type: 'session', id: 's3' },
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      { type: 'session', id: 's2' },
     ])
+    act(() => renderer.unmount())
+  })
+
+  test('a header drag onto a session row absent from the order relocates the block', () => {
+    // The live QA board's shape: the order holds only group entries, so
+    // every visible session row is unknown to it and trails the headers.
+    useSettingsStore.setState({
+      sessionSortMode: 'manual',
+      manualSessionOrder: [
+        { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+        { type: 'group', id: 'grp-2', label: 'Play', collapsed: false },
+      ] as ManualOrder,
+    })
+    const sessions = [
+      makeSession({ id: 'DMA-Spoofer:@7', name: 'spoofer' }),
+      makeSession({ id: 'AC-RnD:@2', name: 'rnd' }),
+    ]
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(
+        <SessionList
+          sessions={sessions}
+          selectedSessionId={null}
+          loading={false}
+          error={null}
+          onSelect={() => {}}
+          onRename={() => {}}
+        />
+      )
+    })
+    const dnd = () =>
+      renderer.root.find(
+        (n) => typeof n.props.onDragEnd === 'function' && typeof n.props.onDragStart === 'function'
+      )
+    const headerDrag = { data: { current: { kind: 'group-header' } } }
+    act(() => {
+      dnd().props.onDragStart({ active: { id: 'manual-group-header:grp-1', ...headerDrag } })
+    })
+    // Both rows render after every entry, so the header sits above them and
+    // the downward drag lands the block at the very end — directly above
+    // the trailing rows, below grp-2.
+    act(() => {
+      dnd().props.onDragEnd({
+        active: { id: 'manual-group-header:grp-1', ...headerDrag },
+        over: { id: 'DMA-Spoofer:@7' },
+      })
+    })
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual([
+      { type: 'group', id: 'grp-2', label: 'Play', collapsed: false },
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+    ])
+    act(() => renderer.unmount())
+  })
+
+  test('a header drag onto the ungrouped slot moves the block to the top', () => {
+    // No ungrouped sessions: the empty-span slot renders above the first header.
+    useSettingsStore.setState({
+      sessionSortMode: 'manual',
+      manualSessionOrder: [
+        { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+        { type: 'session', id: 's2' },
+        { type: 'group', id: 'grp-2', label: 'Play', collapsed: false },
+        { type: 'session', id: 's3' },
+      ] as ManualOrder,
+    })
+    const sessions = [
+      makeSession({ id: 's2', name: 'first' }),
+      makeSession({ id: 's3', name: 'second' }),
+    ]
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(
+        <SessionList
+          sessions={sessions}
+          selectedSessionId={null}
+          loading={false}
+          error={null}
+          onSelect={() => {}}
+          onRename={() => {}}
+        />
+      )
+    })
+    expect(renderer.root.findAllByProps({ 'data-testid': 'ungrouped-drop-slot' })).toHaveLength(1)
+    const dnd = dndOf(renderer)
+    const headerDrag = { data: { current: { kind: 'group-header' } } }
+    act(() => {
+      dnd.props.onDragStart({ active: { id: 'manual-group-header:grp-2', ...headerDrag } })
+    })
+    act(() => {
+      dnd.props.onDragEnd({
+        active: { id: 'manual-group-header:grp-2', ...headerDrag },
+        over: { id: 'manual-ungrouped-empty' },
+      })
+    })
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual([
+      { type: 'group', id: 'grp-2', label: 'Play', collapsed: false },
+      { type: 'session', id: 's3' },
+      { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+      { type: 'session', id: 's2' },
+    ])
+    act(() => renderer.unmount())
+  })
+
+  test('a group entry before every session renders the section above the rows', () => {
+    useSettingsStore.setState({
+      sessionSortMode: 'manual',
+      manualSessionOrder: [
+        { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+        { type: 'session', id: 's2' },
+        { type: 'session', id: 's3' },
+      ] as ManualOrder,
+    })
+    const sessions = [
+      makeSession({ id: 's2', name: 'first' }),
+      makeSession({ id: 's3', name: 'second' }),
+    ]
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(
+        <SessionList
+          sessions={sessions}
+          selectedSessionId={null}
+          loading={false}
+          error={null}
+          onSelect={() => {}}
+          onRename={() => {}}
+        />
+      )
+    })
+    const sequence = renderer.root
+      .findAll(
+        (node) =>
+          node.props['data-testid'] === 'session-group-header' ||
+          node.props['data-testid'] === 'session-card' ||
+          node.props['data-testid'] === 'ungrouped-drop-slot'
+      )
+      .map((node) => node.props['data-testid'])
+    // Empty ungrouped span first (drop slot), then the group section with
+    // its members underneath.
+    expect(sequence).toEqual([
+      'ungrouped-drop-slot',
+      'session-group-header',
+      'session-card',
+      'session-card',
+    ])
+    act(() => renderer.unmount())
+  })
+
+  test('a header drag between another group members interleaves the sections', () => {
+    useSettingsStore.setState({
+      sessionSortMode: 'manual',
+      manualSessionOrder: [
+        { type: 'group', id: 'grp-1', label: 'Work', collapsed: false },
+        { type: 'session', id: 's2' },
+        { type: 'session', id: 's3' },
+        { type: 'group', id: 'grp-2', label: 'Play', collapsed: false },
+        { type: 'session', id: 's4' },
+      ] as ManualOrder,
+    })
+    const sessions = [
+      makeSession({ id: 's2', name: 'first' }),
+      makeSession({ id: 's3', name: 'second' }),
+      makeSession({ id: 's4', name: 'third' }),
+    ]
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(
+        <SessionList
+          sessions={sessions}
+          selectedSessionId={null}
+          loading={false}
+          error={null}
+          onSelect={() => {}}
+          onRename={() => {}}
+        />
+      )
+    })
+    const dnd = dndOf(renderer)
+    const headerDrag = { data: { current: { kind: 'group-header' } } }
+    act(() => {
+      dnd.props.onDragStart({ active: { id: 'manual-group-header:grp-2', ...headerDrag } })
+    })
+    // Dragging up onto s3 inserts the grp-2 block above s3's entry: the
+    // section lands between Work's members, and s3 joins Play (membership
+    // follows position).
+    act(() => {
+      dnd.props.onDragEnd({
+        active: { id: 'manual-group-header:grp-2', ...headerDrag },
+        over: { id: 's3' },
+      })
+    })
+    const order = useSettingsStore.getState().manualSessionOrder
+    expect(order.map((entry) => entry.id)).toEqual(['grp-1', 's2', 'grp-2', 's4', 's3'])
+    // The rendered sequence matches the committed entries right away — the
+    // relocated rows leave their old chunks without exit ghosts.
+    const sequence = renderer.root
+      .findAll(
+        (node) =>
+          node.props['data-testid'] === 'session-group-header' ||
+          node.props['data-testid'] === 'session-card'
+      )
+      .map((node) =>
+        node.props['data-testid'] === 'session-group-header'
+          ? `header:${node.props['data-group-id']}`
+          : `row:${node.props['data-session-id']}`
+      )
+    expect(sequence).toEqual([
+      'header:grp-1',
+      'row:s2',
+      'header:grp-2',
+      'row:s4',
+      'row:s3',
+    ])
+    const rows = sequence.filter((entry) => entry.startsWith('row:'))
+    expect(new Set(rows).size).toBe(rows.length)
     act(() => renderer.unmount())
   })
 

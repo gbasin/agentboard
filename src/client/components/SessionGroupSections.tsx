@@ -1,21 +1,24 @@
 /**
- * Grouped manual-mode sections of the session sidebar: the ungrouped region
- * followed by one collapsible named group per group entry. Rendered only in
- * "Sort: Manual order" once at least one group exists — status/created sorts
- * and group-free manual orders keep SessionList's original flat list.
+ * Grouped manual-mode sections of the session sidebar, rendered in entries
+ * order. Rendered only in "Sort: Manual order" once at least one group
+ * exists — status/created sorts and group-free manual orders keep
+ * SessionList's original flat list.
  *
- * One DndContext spans every region; each region is its own SortableContext
- * so rows move within and across regions, and group headers plus empty
- * region slots accept drops ("append to that region"). Headers are sortable
- * too: they live in one extra SortableContext holding only header ids, which
- * wraps the whole tree but is no session row's nearest sortable context —
- * so dnd-kit's index math never mixes the two kinds (a context only
- * displaces items when the active drag is one of its own items, and
- * session-row displacement still comes from the region contexts exactly as
- * before). SessionList owns the drag state and the order mutations — the
- * drag events are relayed to it and branched on active.data kind.
- * Under the 'bottom' anchor each region's rows render in reverse and the
- * section sequence mirrors, matching the flat list's bottom anchor.
+ * One SortableContext spans the flat visible sequence
+ * (buildManualSequence): session rows and group headers are sibling sortable
+ * items, so dnd-kit's index math is uniform across kinds and a group header
+ * can be dragged to any position — above the ungrouped rows, below them, or
+ * between another group's members. @dnd-kit/sortable 10.0.0 only displaces
+ * items when the active and over ids are both in the sortable context
+ * (disableTransforms = over found && active missing); with every row and
+ * header in one context that holds for every drag, and SessionList branches
+ * on active.data.kind at drag-end so the two drag kinds never cross. Empty
+ * regions keep plain useDroppable slots (headers, empty groups, empty
+ * ungrouped span) for "append to that region" — they are not sortable items
+ * and never take part in the index math. SessionList owns the drag state and
+ * the order mutations — the drag events are relayed to it.
+ * Under the 'bottom' anchor the whole sequence renders in reverse, matching
+ * the flat list's bottom anchor.
  */
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { AnimatePresence } from 'motion/react'
@@ -38,10 +41,10 @@ import { ICON_SIZE, ROW_ICON_BUTTON_CLASS } from './controlStyles'
 import type { SidebarAnchor } from '../stores/settingsStore'
 import { sessionControlFlags, SortableSessionItem } from './SessionRow'
 import {
-  assignSessionsToRegions,
   groupEmptyDropId,
   groupHeaderDropId,
   UNGROUPED_EMPTY_DROP_ID,
+  type ManualSequenceItem,
 } from './sessionGroups'
 
 const CONFIRM_RESET_MS = 4000
@@ -54,13 +57,22 @@ interface DisplayPrefs {
 
 interface SessionGroupSectionsProps extends DisplayPrefs {
   anchor: SidebarAnchor
-  regions: ReturnType<typeof assignSessionsToRegions<Session>>
+  /** Visible rows/slots in entries order (buildManualSequence output). */
+  items: ManualSequenceItem<Session>[]
   showHostInfo: boolean
   prefersReducedMotion: boolean | null
   useSafariLayoutFallback: boolean
   exitDuration: number
   /** Sessions to animate in (newly created or newly filtered in). */
   newIds: Set<string>
+  /** True for the brief window after a grouped drag commits: rows relocated
+   * across region chunks (the dragged row, or rows whose positional
+   * membership a header drag shifted) must not run exit animations, or their
+   * half-exited copies linger in the old chunk forever — the drag-state
+   * re-renders land mid-exit and reset the exiting copy's opacity, so the
+   * exit never completes. The remount key on each row-run presence below
+   * makes the commit render unmount the old presences outright. */
+  suppressRowExits: boolean
   selectedSessionId: string | null
   editingSessionId: string | null
   sensors: SensorDescriptor<SensorOptions>[]
@@ -85,13 +97,26 @@ interface SessionGroupSectionsProps extends DisplayPrefs {
   onDragCancel: (event: DragCancelEvent) => void
 }
 
+const itemId = (item: ManualSequenceItem<Session>): string | null => {
+  switch (item.kind) {
+    case 'session':
+      return item.session.id
+    case 'group-header':
+      return groupHeaderDropId(item.groupId)
+    default:
+      // Slots are plain droppables, not sortable items.
+      return null
+  }
+}
+
 export function SessionGroupSections({
   anchor,
-  regions,
+  items,
   prefersReducedMotion,
   useSafariLayoutFallback,
   exitDuration,
   newIds,
+  suppressRowExits,
   selectedSessionId,
   editingSessionId,
   sensors,
@@ -127,19 +152,71 @@ export function SessionGroupSections({
         ? lastNonActiveOverIdRef.current
         : null
 
-  const visual = <T,>(rows: T[]): T[] => (isBottom ? [...rows].reverse() : rows)
+  // Under the bottom anchor rows draw in reverse (index 0 lowest); the whole
+  // sequence mirrors at once — sections and rows alike, like the flat list.
+  // Memoized so dnd-kit does not treat every render as "items changed" and
+  // pin transitions off.
+  const sequence = useMemo(
+    () => (isBottom ? [...items].reverse() : items),
+    [items, isBottom]
+  )
+  const sortableItems = useMemo(
+    () =>
+      sequence
+        .map(itemId)
+        .filter((id): id is string => id !== null),
+    [sequence]
+  )
+
+  // Row runs get their own AnimatePresence each (one per region, exactly as
+  // the per-region render used to): collapsing a group unmounts its whole
+  // presence, so member rows leave instantly instead of animating an exit
+  // under the collapsing header — the collapse behaviour is unchanged. Kills
+  // and filter-outs inside a region still animate through it. Runs split on
+  // region boundaries: the leading ungrouped span, each group's members, and
+  // the trailing sessions that are new to the order array. Headers and slots
+  // are plain keyed siblings; dnd-kit only sees the flat sortable ids.
+  type Chunk =
+    | { kind: 'rows'; key: string; rows: ManualSequenceItem<Session>[] }
+    | { kind: 'single'; item: ManualSequenceItem<Session> }
+  const chunks = useMemo(() => {
+    const next: Chunk[] = []
+    let rows: ManualSequenceItem<Session>[] = []
+    let rowsKey = 'ungrouped'
+    let memberKey: string | null = null
+    const flush = () => {
+      if (rows.length > 0) next.push({ kind: 'rows', key: rowsKey, rows })
+      rows = []
+    }
+    for (const item of sequence) {
+      if (item.kind === 'session') {
+        const want = item.trailing ? 'trailing' : (memberKey ?? 'ungrouped')
+        if (want !== rowsKey) {
+          flush()
+          rowsKey = want
+        }
+        rows.push(item)
+        continue
+      }
+      flush()
+      if (item.kind === 'group-header') memberKey = groupHeaderDropId(item.groupId)
+      next.push({ kind: 'single', item })
+    }
+    flush()
+    return next
+  }, [sequence])
 
   // Drop-indicator direction per row: compare the dragged row's on-screen
-  // position with the target's across the flattened visual sequence. The
-  // flat list compares indices within one array; regions need the union.
+  // position with the target's across the flattened visual sequence. Headers
+  // share the sequence's index space; only session rows draw the indicator.
   const indicatorBySessionId = new Map<string, 'above' | 'below'>()
   {
-    const flat: string[] = [
-      ...visual(regions.ungrouped).map((session) => session.id),
-      ...regions.groups.flatMap((group) => visual(group.sessions).map((session) => session.id)),
-    ]
-    const activeIndex = activeId ? flat.indexOf(activeId) : -1
-    const overIndex = effectiveOverId ? flat.indexOf(effectiveOverId) : -1
+    const sessionIds = sequence
+      .filter((item): item is Extract<ManualSequenceItem<Session>, { kind: 'session' }> =>
+        item.kind === 'session')
+      .map((item) => item.session.id)
+    const activeIndex = activeId ? sessionIds.indexOf(activeId) : -1
+    const overIndex = effectiveOverId ? sessionIds.indexOf(effectiveOverId) : -1
     if (activeIndex !== -1 && overIndex !== -1 && activeIndex !== overIndex && effectiveOverId) {
       indicatorBySessionId.set(effectiveOverId, activeIndex > overIndex ? 'above' : 'below')
     }
@@ -183,54 +260,30 @@ export function SessionGroupSections({
     )
   }
 
-  const regionRows = (sessions: Session[]) => (
-    <SortableContext
-      items={visual(sessions).map((session) => session.id)}
-      strategy={verticalListSortingStrategy}
-    >
-      {/* sync (not popLayout): without per-row layout animation, popLayout
-          would overlap an exiting row with the sibling snapping into its
-          place (same reason the flat list uses sync). */}
-      <AnimatePresence initial={false} mode="sync">
-        {visual(sessions).map((session) => renderRow(session))}
-      </AnimatePresence>
-    </SortableContext>
-  )
-
-  const ungroupedBlock = (
-    <div key="ungrouped">
-      {regionRows(regions.ungrouped)}
-      {regions.ungrouped.length === 0 && <UngroupedDropSlot />}
-    </div>
-  )
-
-  const groupBlocks = regions.groups.map((group) => (
-    <div key={group.id}>
-      <ManualGroupHeader
-        groupId={group.id}
-        label={group.label}
-        collapsed={group.collapsed}
-        sessionCount={group.sessions.length}
-        isDropTarget={effectiveOverId === groupHeaderDropId(group.id)}
-        onToggle={() => onToggleGroup(group.id)}
-        onRenameCommit={(label) => onRenameGroup(group.id, label)}
-        onDelete={() => onDeleteGroup(group.id)}
-      />
-      {group.collapsed
-        ? null
-        : group.sessions.length > 0
-          ? regionRows(group.sessions)
-          : <GroupDropSlot groupId={group.id} />}
-    </div>
-  ))
-
-  // Group-header sortable ids in on-screen order (mirrored under 'bottom'),
-  // feeding the header-only SortableContext below. Memoized so dnd-kit does
-  // not treat every render as "items changed" and pin transitions off.
-  const headerItems = useMemo(() => {
-    const ids = regions.groups.map((group) => groupHeaderDropId(group.id))
-    return isBottom ? ids.reverse() : ids
-  }, [regions.groups, isBottom])
+  const renderItem = (item: ManualSequenceItem<Session>) => {
+    switch (item.kind) {
+      case 'session':
+        return renderRow(item.session)
+      case 'group-header':
+        return (
+          <ManualGroupHeader
+            key={groupHeaderDropId(item.groupId)}
+            groupId={item.groupId}
+            label={item.label}
+            collapsed={item.collapsed}
+            sessionCount={item.sessionCount}
+            isDropTarget={effectiveOverId === groupHeaderDropId(item.groupId)}
+            onToggle={() => onToggleGroup(item.groupId)}
+            onRenameCommit={(label) => onRenameGroup(item.groupId, label)}
+            onDelete={() => onDeleteGroup(item.groupId)}
+          />
+        )
+      case 'group-slot':
+        return <GroupDropSlot key={groupEmptyDropId(item.groupId)} groupId={item.groupId} />
+      case 'ungrouped-slot':
+        return <UngroupedDropSlot key="ungrouped-slot" />
+    }
+  }
 
   return (
     <DndContext
@@ -241,19 +294,38 @@ export function SessionGroupSections({
       onDragEnd={onDragEnd}
       onDragCancel={onDragCancel}
     >
-      {/* Header-only sortable context: headers sort against headers here,
-          sessions keep sorting inside their region contexts — the two index
-          spaces never mix because each useSortable reads its nearest
-          SortableContext (see the file comment). */}
-      <SortableContext items={headerItems} strategy={verticalListSortingStrategy}>
-        {isBottom ? [...groupBlocks, ungroupedBlock].reverse() : [ungroupedBlock, ...groupBlocks]}
+      {/* One flat sortable context: rows and headers are siblings, so the
+          index space never splits and headers sort against the sequence they
+          visually live in. Slots stay droppable-only. */}
+      <SortableContext items={sortableItems} strategy={verticalListSortingStrategy}>
+        {/* sync (not popLayout): without per-row layout animation, popLayout
+            would overlap an exiting row with the sibling snapping into its
+            place (same reason the flat list uses sync). The remount prefix on
+            the presence keys: when a grouped drag commits, SessionList arms
+            suppressRowExits for one exitDuration — the key changes, so the
+            old presences unmount outright in that same commit instead of
+            keeping relocated rows alive as half-exited duplicates. */}
+        {chunks.map((chunk) =>
+          chunk.kind === 'rows' ? (
+            <AnimatePresence
+              key={(suppressRowExits ? 's:' : '') + chunk.key}
+              initial={false}
+              mode="sync"
+            >
+              {chunk.rows.map((item) => renderItem(item))}
+            </AnimatePresence>
+          ) : (
+            renderItem(chunk.item)
+          )
+        )}
       </SortableContext>
     </DndContext>
   )
 }
 
-/** Drop slot shown when the ungrouped region renders no rows: the target
- * that lets a session leave its group for the (empty) top region. */
+/** Drop slot shown when the ungrouped span renders no rows: the target
+ * that lets a session leave its group for the (empty) top span, and that
+ * places a dragged group header at the very top of the list. */
 function UngroupedDropSlot() {
   const { setNodeRef } = useDroppable({ id: UNGROUPED_EMPTY_DROP_ID })
   return (
@@ -294,12 +366,12 @@ interface ManualGroupHeaderProps {
  * only while expanded. Delete takes a second, confirming click (the same
  * pattern as PresetRow's delete); rename commits on Enter/blur like the
  * session rows' inline rename. The whole header is a drop target that
- * appends a dragged session to the group, and — via useSortable in the
- * header-only context — a draggable handle for reordering the group itself
- * (kind: 'group-header'; SessionList branches on it so the two drag kinds
- * never cross). dnd-kit's default attributes supply role, tabIndex and
- * aria-roledescription="sortable", keeping keyboard activation on par with
- * the session rows.
+ * appends a dragged session to the group, and — via useSortable in the one
+ * flat context — a draggable handle for relocating the group anywhere in
+ * the sequence (kind: 'group-header'; SessionList branches on it so the two
+ * drag kinds never cross). dnd-kit's default attributes supply role,
+ * tabIndex and aria-roledescription="sortable", keeping keyboard activation
+ * on par with the session rows.
  */
 function ManualGroupHeader({
   groupId,
