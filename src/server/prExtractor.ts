@@ -67,6 +67,7 @@ interface PendingCreate {
 }
 
 interface ScanState {
+  logPath?: string
   // Byte offset consumed so far. Log files are append-mostly; a smaller file
   // size than offset, changed inode, or same size with a changed stat
   // revision means a rewrite and triggers a rescan.
@@ -104,8 +105,9 @@ const scanCache = new Map<string, ScanState>()
 
 const EMPTY_RESULT: SessionPullRequest[] = []
 
-function newScanState(): ScanState {
+function newScanState(logPath?: string): ScanState {
   return {
+    logPath,
     offset: 0,
     mtimeMs: 0,
     ctimeMs: 0,
@@ -693,7 +695,7 @@ function processAntigravityCreate(state: ScanState, line: string): void {
       }
       state.backgroundCreates.add(detach(task))
     }
-    for (const url of backgroundCreateUrls(step, state.backgroundCreates)) collectUrls(state, url)
+    for (const url of backgroundCreateUrls(step, state.backgroundCreates, state.logPath)) collectUrls(state, url)
     if (step?.source !== 'MODEL' || !Number.isInteger(step.step_index) || step.status !== 'DONE') return
     if (expected === step.step_index && typeof step.content === 'string') {
       if (step.type === 'RUN_COMMAND') collectUrls(state, step.content)
@@ -927,7 +929,7 @@ export function getSessionPullRequests(
       const oldest = scanCache.keys().next().value
       if (oldest) scanCache.delete(oldest)
     }
-    state = newScanState()
+    state = newScanState(logPath)
     scanCache.set(logPath, state)
   }
   if (stat.size === state.offset && stat.mtimeMs === state.mtimeMs) {
