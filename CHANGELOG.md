@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.49.4](https://github.com/gbasin/agentboard/compare/v0.49.3...v0.49.4) (2026-12-11)
+
+
+### Bug Fixes
+
+* recover Antigravity PRs from background push output ([#655](https://github.com/gbasin/agentboard/issues/655)) ([b05418d](https://github.com/gbasin/agentboard/commit/b05418dcf4a591694eea34fd04845cbee8f920f4))
+
 ## [0.49.3](https://github.com/gbasin/agentboard/compare/v0.49.2...v0.49.3) (2026-12-06)
 
 
