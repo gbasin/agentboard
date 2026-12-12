@@ -168,13 +168,15 @@ export function isValidManualSessionOrder(value: unknown): boolean {
  * re-pushes it.
  */
 export function migrateManualSessionOrder(value: unknown): ManualSessionOrder {
-  // Legacy plain string array (or an empty array, shape-ambiguous).
+  // Legacy plain string array (or an empty array, shape-ambiguous). One
+  // invalid key must not discard the whole order: filter it out instead of
+  // falling through to the empty fallback below.
   if (
     Array.isArray(value) &&
     value.length <= MANUAL_ORDER_MAX_ENTRIES &&
-    value.every((id) => isValidOrderKey(id))
+    value.every((id) => typeof id === 'string')
   ) {
-    return { version: 2, order: [...value], groups: [] }
+    return { version: 2, order: value.filter((id) => isValidOrderKey(id)), groups: [] }
   }
 
   if (isValidManualSessionOrderV2(value)) {

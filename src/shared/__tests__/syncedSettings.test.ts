@@ -149,6 +149,14 @@ describe('migrateManualSessionOrder', () => {
     })
   })
 
+  test('a legacy string array with one invalid key keeps the rest', () => {
+    expect(migrateManualSessionOrder(['', 'session:@7', 'x'.repeat(600)])).toEqual({
+      version: 2,
+      order: ['session:@7'],
+      groups: [],
+    })
+  })
+
   test('converts the tagged positional array: contiguous blocks become member lists', () => {
     const legacy = [
       { type: 'session', id: 'a' },
@@ -232,7 +240,11 @@ describe('migrateManualSessionOrder', () => {
   })
 
   test('drops empty-string and oversized keys from legacy arrays', () => {
-    expect(migrateManualSessionOrder(['', 'session:@7'])).toEqual({ version: 2, order: [], groups: [] })
+    expect(migrateManualSessionOrder(['', 'session:@7'])).toEqual({
+      version: 2,
+      order: ['session:@7'],
+      groups: [],
+    })
     expect(migrateManualSessionOrder(['a'.repeat(513)])).toEqual({ version: 2, order: [], groups: [] })
   })
 })

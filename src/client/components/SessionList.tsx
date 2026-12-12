@@ -48,6 +48,7 @@ import {
   moveSessionWithinGroup,
   moveUngroupedSession,
   prune,
+  rekeyManualSessionOrder,
   removeSessionFromGroup,
   renameGroup,
   resolveManualDrop,
@@ -272,18 +273,29 @@ export default function SessionList({
 
   // Clean up manualSessionOrder when sessions are removed: stale session
   // keys drop out of `order` and every group's members; groups survive
-  // (empty groups are deleted explicitly by the user).
+  // (empty groups are deleted explicitly by the user). Sessions that gained
+  // their agent conversation id since they were grouped or ordered first
+  // have their old id-form keys rewritten to the current order key — the
+  // prune pass alone would keep them (an id is still "live") while the
+  // grouped renderer could no longer match them, silently dropping the row
+  // from its group.
   useEffect(() => {
     if (manualSessionOrder.order.length === 0 && manualSessionOrder.groups.length === 0) return
     const currentIds = new Set<string>()
+    const remap = new Map<string, string>()
     for (const session of sessions) {
       currentIds.add(getSessionOrderKey(session))
       currentIds.add(session.id)
+      const orderKey = getSessionOrderKey(session)
+      if (orderKey !== session.id) remap.set(session.id, orderKey)
     }
     for (const session of dormantSessions) {
       currentIds.add(session.sessionId)
     }
-    const validOrder = prune(manualSessionOrder, currentIds)
+    const rekeyed = remap.size > 0
+      ? rekeyManualSessionOrder(manualSessionOrder, remap)
+      : manualSessionOrder
+    const validOrder = prune(rekeyed, currentIds)
     if (validOrder !== manualSessionOrder) {
       setManualSessionOrder(validOrder)
     }
@@ -529,7 +541,11 @@ export default function SessionList({
     // closestCenter reports the dragged row as `over` when the pointer sits
     // over its rect. Remember the last real target row so a drop on that
     // frame still commits to the slot the displaced rows were showing.
-    if (id && id !== event.active.id) {
+    // Manual drop-target ids (headers, slots) are excluded: releasing over
+    // the dragged row's own rect must fall back to a row, never re-commit
+    // against a header the pointer merely passed over (that would change
+    // group membership for a drop-in-place gesture).
+    if (id && id !== event.active.id && !isManualDropTargetId(id)) {
       lastNonActiveOverIdRef.current = id
     }
   }, [])
@@ -555,8 +571,13 @@ export default function SessionList({
       }
 
       // Every grouped commit below relocates rows across chunks — bump the
-      // remount epoch alongside the state write.
+      // remount epoch alongside the state write. A no-op (the operation
+      // returned the snapshot unchanged — e.g. dropping a session on its
+      // own group's header when it is already the last member) skips the
+      // bump: re-keying every row presence twice per no-op drop would
+      // remount the whole list for nothing.
       const commitGroupedOrder = (next: ManualSessionOrder) => {
+        if (next === stateSnapshot) return
         setManualSessionOrder(next)
         setSuppressEpoch(++suppressSeqRef.current)
         if (suppressRowExitsTimerRef.current) clearTimeout(suppressRowExitsTimerRef.current)
@@ -744,17 +765,25 @@ export default function SessionList({
       })
 
       // Switch to manual mode and update the order. This branch runs only
-      // when the grouped path did not (no groups in manual mode), so it
-      // cannot disturb displayed groups: existing member keys are filtered
-      // out of the flat sequence (they render nested under their group) and
-      // the groups themselves are preserved untouched.
+      // when the grouped path did not — either group-free manual mode, or a
+      // status/created sort that still has groups. Existing member keys are
+      // filtered out of the flat sequence (they render nested under their
+      // group) and the groups themselves are preserved untouched — including
+      // their position entries: the flat sequence is session keys only, so
+      // any group id it dropped is re-appended (mirroring the sync-boundary
+      // migration's repair) or the grouped renderer would render no header
+      // for it and every member session would vanish from the sidebar.
       if (sessionSortMode !== 'manual') {
         setSessionSortMode('manual')
       }
       const memberKeys = new Set(manualSessionOrder.groups.flatMap((group) => group.members))
+      const presentIds = new Set(newOrder)
+      const missingGroupIds = manualSessionOrder.groups
+        .map((group) => group.id)
+        .filter((id) => !presentIds.has(id))
       setManualSessionOrder({
         version: 2,
-        order: newOrder.filter((id) => !memberKeys.has(id)),
+        order: [...newOrder.filter((id) => !memberKeys.has(id)), ...missingGroupIds],
         groups: manualSessionOrder.groups,
       })
     },
@@ -780,17 +809,24 @@ export default function SessionList({
   }, [])
 
   const handleCreateGroup = useCallback(() => {
-    setManualSessionOrder(createGroup(manualSessionOrder, 'New group'))
+    const next = createGroup(manualSessionOrder, 'New group')
+    setManualSessionOrder(next)
+    if (next === manualSessionOrder) {
+      // Group cap reached: nothing was created, so don't scroll.
+      return
+    }
     // New groups render at the end of the order, below every session
     // card — on long boards the click otherwise looks like a no-op. Bring the
-    // fresh header into view.
+    // fresh header into view. Under the bottom anchor the whole sequence
+    // renders in reverse, so the logical-last group is DOM-first.
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => {
         const headers = document.querySelectorAll('[data-testid="session-group-header"]')
-        headers[headers.length - 1]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+        const target = isBottom ? headers[0] : headers[headers.length - 1]
+        target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
       })
     }
-  }, [manualSessionOrder, setManualSessionOrder])
+  }, [manualSessionOrder, setManualSessionOrder, isBottom])
 
   const handleToggleGroup = useCallback((groupId: string) => {
     setManualSessionOrder(toggleGroupCollapsed(manualSessionOrder, groupId))
@@ -814,11 +850,16 @@ export default function SessionList({
   useEffect(() => {
     if (!activeId && !overId) return
     const currentIds = new Set(filteredSessions.map((s) => s.id))
-    if (activeId && !currentIds.has(activeId)) {
+    // Manual drop-target ids (group headers, empty slots) are never session
+    // ids: exempt them or this cleanup would null the header drag's active
+    // state one frame in — re-enabling mid-gesture scroll-to-selection and
+    // new-row bounce, and dead-poing the over state on every header/slot
+    // hover.
+    if (activeId && !isManualDropTargetId(activeId) && !currentIds.has(activeId)) {
       setActiveId(null)
       setDragOrderSnapshot(null)
     }
-    if (overId && !currentIds.has(overId)) {
+    if (overId && !isManualDropTargetId(overId) && !currentIds.has(overId)) {
       setOverId(null)
     }
   }, [filteredSessions, activeId, overId])

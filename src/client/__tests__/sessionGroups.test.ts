@@ -17,6 +17,7 @@ import {
   moveSessionWithinGroup,
   moveUngroupedSession,
   prune,
+  rekeyManualSessionOrder,
   removeSessionFromGroup,
   renameGroup,
   resolveManualDrop,
@@ -183,8 +184,10 @@ describe('moveHeaderToIndex', () => {
       .toEqual(['a', 'g2', 'g1', 'b'])
   })
 
-  test('an anchor absent from order anchors at the ends', () => {
-    expect(moveHeaderToIndex(['g1', 'a'], 'g1', 'brand-new', false)).toEqual(['g1', 'a'])
+  test('an anchor absent from order anchors at the trailing end', () => {
+    // A trailing anchor renders after every order entry, so either direction
+    // lands the group at the end of `order` — right above the trailing run.
+    expect(moveHeaderToIndex(['g1', 'a'], 'g1', 'brand-new', false)).toEqual(['a', 'g1'])
     expect(moveHeaderToIndex(['g1', 'a'], 'g1', 'brand-new', true)).toEqual(['a', 'g1'])
   })
 
@@ -314,10 +317,12 @@ describe('moveUngroupedSession', () => {
     expect(moveUngroupedSession(st, 'new-9', 'a', false).order).toEqual(['g1', 'new-9', 'a'])
   })
 
-  test('an anchor absent from order anchors at the ends', () => {
+  test('an anchor absent from order anchors at the trailing end', () => {
+    // A trailing anchor renders after every order entry, so either direction
+    // joins at the end of `order` — right above the trailing run.
     const st = state(['g1', 'a'], [group('g1')])
     expect(moveUngroupedSession(st, 'new-9', 'brand-new', true).order).toEqual(['g1', 'a', 'new-9'])
-    expect(moveUngroupedSession(st, 'new-9', 'brand-new', false).order).toEqual(['new-9', 'g1', 'a'])
+    expect(moveUngroupedSession(st, 'new-9', 'brand-new', false).order).toEqual(['g1', 'a', 'new-9'])
   })
 
   test('moving to the same slot is a no-op', () => {
@@ -339,6 +344,11 @@ describe('group operations', () => {
   test('createGroup enforces the group cap', () => {
     const many = state([], Array.from({ length: MAX_GROUPS }, (_, i) => group(`g${i}`)))
     expect(createGroup(many, 'One more')).toBe(many)
+  })
+
+  test('createGroup refuses a blank label (it could never pass the sync validator)', () => {
+    const st = state(['a'])
+    expect(createGroup(st, '   ')).toBe(st)
   })
 
   test('renameGroup trims and ignores empty labels', () => {
@@ -401,6 +411,35 @@ describe('prune', () => {
   test('returns the same reference when nothing is stale', () => {
     const st = state(['a', 'g1'], [group('g1', ['x'])])
     expect(prune(st, new Set(['a', 'x']))).toBe(st)
+  })
+})
+
+describe('rekeyManualSessionOrder', () => {
+  test('rewrites id-form keys to the current order key in order and members', () => {
+    // A session grouped before its agent conversation id was detected: its
+    // key drifted from 's2' to 'ag-1' and the stored forms must follow.
+    const st = state(['s2', 'g1', 'a'], [group('g1', ['s2'], 'Work')])
+    const next = rekeyManualSessionOrder(st, new Map([['s2', 'ag-1']]))
+    expect(next.order).toEqual(['ag-1', 'g1', 'a'])
+    expect(next.groups[0]?.members).toEqual(['ag-1'])
+  })
+
+  test('leaves untouched keys alone and is a no-op without matches', () => {
+    const st = state(['a', 'g1'], [group('g1', ['x'])])
+    expect(rekeyManualSessionOrder(st, new Map([['s2', 'ag-1']]))).toBe(st)
+  })
+
+  test('re-mapped duplicates are left for prune to dedupe', () => {
+    // The rekey may produce a key that sits in `order` AND in a group's
+    // members; the membership invariant wins — the order slot drops.
+    const st = state(['ag-1', 'g1'], [group('g1', ['s2'])])
+    const next = rekeyManualSessionOrder(st, new Map([['s2', 'ag-1']]))
+    expect(next.order).toEqual(['ag-1', 'g1'])
+    expect(prune(next, new Set(['ag-1']))).toEqual({
+      version: 2,
+      order: ['g1'],
+      groups: [group('g1', ['ag-1'])],
+    })
   })
 })
 

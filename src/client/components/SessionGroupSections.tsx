@@ -256,8 +256,8 @@ export function SessionGroupSections({
         onCancelEdit={onCancelEdit}
         onRename={(newName) => onRename(session.id, newName)}
         onHibernate={
-          flags.canHibernate
-            ? () => onHibernate?.(session.agentSessionId!.trim())
+          flags.canHibernate && onHibernate
+            ? () => onHibernate(session.agentSessionId!.trim())
             : undefined
         }
         onKill={
@@ -332,7 +332,14 @@ export function SessionGroupSections({
             // untouched, and dnd-kit measures the row nodes, not chunks.
             if (!isGroupMemberChunk(chunk.key)) return presence
             return (
-              <div key={chunk.key} data-testid="session-group-box" className={GROUP_BOX_CLASS}>
+              // `box:` prefix: the chunk key is the header drop id, which is
+              // already the header sibling's key — reusing it verbatim here
+              // would put two children with the same key in this list.
+              <div
+                key={`box:${chunk.key}`}
+                data-testid="session-group-box"
+                className={GROUP_BOX_CLASS}
+              >
                 {presence}
               </div>
             )

@@ -459,7 +459,7 @@ function SessionRow({
                   <AgentIcon
                     agentType={session.agentType}
                     command={session.command}
-                    sessionName={session.name}
+                    sessionName={displayName}
                     className="h-3.5 w-3.5 shrink-0 text-muted"
                   />
                 </span>
@@ -467,7 +467,7 @@ function SessionRow({
                 <AgentIcon
                   agentType={session.agentType}
                   command={session.command}
-                  sessionName={session.name}
+                  sessionName={displayName}
                   className="h-3.5 w-3.5 shrink-0 text-muted"
                 />
               )}

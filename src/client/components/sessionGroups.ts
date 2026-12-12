@@ -283,9 +283,11 @@ function orderEquals(a: string[], b: string[]): boolean {
  * Reorder a group id within `order` — display position only, membership is
  * never touched. `targetKey === null` places the group at the very top;
  * otherwise it anchors at the order entry to sit above (placeAfter false) or
- * below (placeAfter true). An anchor that is the group's own id is a no-op,
- * and an anchor key absent from `order` (a trailing row) anchors at the ends
- * of the list: above it is the very top, below it the very end.
+ * below (placeAfter true). An anchor that is the group's own id is a no-op.
+ * An anchor key absent from `order` is a trailing row (it renders after
+ * every order entry), so the group anchors at the end of the list either
+ * way — landing right above the trailing run instead of teleporting to the
+ * top when the drop indicator pointed down-list.
  */
 export function moveHeaderToIndex(
   order: string[],
@@ -301,9 +303,7 @@ export function moveHeaderToIndex(
     insertAt = 0
   } else {
     const anchorIndex = without.indexOf(targetKey)
-    insertAt = anchorIndex === -1
-      ? (placeAfter ? without.length : 0)
-      : anchorIndex + (placeAfter ? 1 : 0)
+    insertAt = anchorIndex === -1 ? without.length : anchorIndex + (placeAfter ? 1 : 0)
   }
   if (insertAt === from) return order
   return [...without.slice(0, insertAt), groupId, ...without.slice(insertAt)]
@@ -415,9 +415,10 @@ export function moveSessionWithinGroup(
  * below it when true), or the very front when the target is null (the
  * ungrouped top slot). A session still in a group leaves it first — this is
  * the drag-out-onto-a-row path. A session with no `order` entry is inserted
- * rather than moved; an anchor key absent from `order` anchors at the ends
- * of the list, mirroring moveHeaderToIndex. Nothing would change: same
- * reference.
+ * rather than moved; an anchor key absent from `order` is a trailing row
+ * (it renders after every order entry), so the session joins at the end of
+ * `order` — right above the trailing run — mirroring moveHeaderToIndex.
+ * Nothing would change: same reference.
  */
 export function moveUngroupedSession(
   state: ManualSessionOrder,
@@ -436,9 +437,7 @@ export function moveUngroupedSession(
     insertAt = 0
   } else {
     const anchorIndex = without.indexOf(targetKey)
-    insertAt = anchorIndex === -1
-      ? (placeAfter ? without.length : 0)
-      : anchorIndex + (placeAfter ? 1 : 0)
+    insertAt = anchorIndex === -1 ? without.length : anchorIndex + (placeAfter ? 1 : 0)
   }
   const order = [...without.slice(0, insertAt), sessionKey, ...without.slice(insertAt)]
   if (orderEquals(order, state.order) && groups === state.groups) return state
@@ -449,6 +448,10 @@ export function moveUngroupedSession(
 export function createGroup(state: ManualSessionOrder, label: string): ManualSessionOrder {
   if (state.groups.length >= MAX_GROUPS) return state
   const trimmed = label.trim().slice(0, MANUAL_GROUP_MAX_LABEL)
+  // An empty label can never pass the sync-boundary validator
+  // (isValidManualSessionGroup requires a non-blank label), so refuse it
+  // here rather than creating a group that can never sync.
+  if (trimmed.length === 0) return state
   const id = generateGroupId(new Set([...state.groups.map((group) => group.id), ...state.order]))
   return {
     version: 2,
@@ -535,5 +538,42 @@ export function prune(state: ManualSessionOrder, liveKeys: Set<string>): ManualS
   })
 
   if (!groupsChanged && orderEquals(order, state.order)) return state
+  return { version: 2, order, groups }
+}
+
+/**
+ * Rewrite order keys and memberships written in a session's previous key
+ * form. A session's order key is its agent conversation id when one has
+ * been detected and its id otherwise (getSessionOrderKey), so a session
+ * grouped or ordered before detection changes key form on a later poll —
+ * without this pass its row silently leaves its group (or its order slot)
+ * and a stale member key lingers forever, because the prune pass keeps the
+ * old form alive: it is still the session's id, hence still "live".
+ */
+export function rekeyManualSessionOrder(
+  state: ManualSessionOrder,
+  remap: Map<string, string>
+): ManualSessionOrder {
+  let changed = false
+  const mapKey = (key: string): string => {
+    const next = remap.get(key)
+    if (next === undefined || next === key) return key
+    changed = true
+    return next
+  }
+  const order = state.order.map(mapKey)
+  const groups = state.groups.map((group) => {
+    let groupChanged = false
+    const members = group.members.map((member) => {
+      const next = remap.get(member)
+      if (next === undefined || next === member) return member
+      groupChanged = true
+      return next
+    })
+    if (!groupChanged) return group
+    changed = true
+    return { ...group, members }
+  })
+  if (!changed) return state
   return { version: 2, order, groups }
 }

@@ -168,7 +168,10 @@ export default function AgentIcon({
     }
   }
 
-  if (sessionName && sessionName.toLowerCase().includes('kimi')) {
+  // Session-name fallback: match 'kimi' on word/hyphen boundaries so the
+  // "- Kimi" naming convention (and a bare "kimi") picks up the glyph while
+  // names that merely contain the letters — "skimiver", "hakimi" — don't.
+  if (sessionName && /(^|[\s-])kimi($|[\s-])/i.test(sessionName)) {
     return <KimiIcon className={className} />
   }
 

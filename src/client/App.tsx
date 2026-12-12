@@ -572,13 +572,20 @@ export default function App() {
 
   // Manual mode: keyboard navigation follows the sidebar's visual order —
   // ungrouped sessions, then each group's members (see sessionGroups.ts).
-  const manualOrder = useMemo(
-    () =>
-      sessionSortMode === 'manual'
-        ? flatManualSessionOrder(manualSessionOrder)
-        : undefined,
-    [sessionSortMode, manualSessionOrder]
-  )
+  // Collapsed groups render no member rows, so their members are excluded:
+  // navigating or auto-selecting onto one would switch the terminal to a
+  // session with no visible row to highlight or scroll to.
+  const manualOrder = useMemo(() => {
+    if (sessionSortMode !== 'manual') return undefined
+    const collapsedMembers = new Set(
+      manualSessionOrder.groups
+        .filter((group) => group.collapsed)
+        .flatMap((group) => group.members)
+    )
+    return flatManualSessionOrder(manualSessionOrder).filter(
+      (key) => !collapsedMembers.has(key)
+    )
+  }, [sessionSortMode, manualSessionOrder])
 
   const sortedSessions = useMemo(
     () =>
