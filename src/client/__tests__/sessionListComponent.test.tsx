@@ -579,6 +579,32 @@ describe('SessionList manual session groups', () => {
     act(() => renderer.unmount())
   })
 
+  test('member rows draw a membership box; ungrouped and trailing rows stay outside', () => {
+    const renderer = renderGrouped()
+    const boxes = renderer.root.findAllByProps({ 'data-testid': 'session-group-box' })
+    expect(boxes).toHaveLength(1)
+    // The box bounds exactly the group's member rows, in member order.
+    expect(
+      boxes[0].findAllByProps({ 'data-testid': 'session-card' }).map((c) => c.props['data-session-id'])
+    ).toEqual(['s2', 's3'])
+    // s1 (no membership, trailing) renders outside the box.
+    const allCards = renderer.root.findAllByProps({ 'data-testid': 'session-card' })
+    expect(allCards).toHaveLength(3)
+    act(() => renderer.unmount())
+
+    // Collapsed groups have no member run and no box.
+    const collapsed = renderGrouped(v2(['grp-1'], [grp('grp-1', ['s2', 's3'], 'Work', true)]))
+    expect(collapsed.root.findAllByProps({ 'data-testid': 'session-group-box' })).toHaveLength(0)
+    act(() => collapsed.unmount())
+
+    // An expanded empty group's box bounds its drop slot.
+    const empty = renderGrouped(v2(['grp-1'], [grp('grp-1', [])]))
+    const emptyBoxes = empty.root.findAllByProps({ 'data-testid': 'session-group-box' })
+    expect(emptyBoxes).toHaveLength(1)
+    expect(emptyBoxes[0].findAllByProps({ 'data-testid': 'group-drop-slot' })).toHaveLength(1)
+    act(() => empty.unmount())
+  })
+
   test('the new-group button appears only in manual mode', () => {
     useSettingsStore.setState({ sessionSortMode: 'status' })
     let renderer!: TestRenderer.ReactTestRenderer

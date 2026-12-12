@@ -66,6 +66,13 @@ export function groupHeaderGroupId(id: string): string | null {
     : null
 }
 
+/** True when a sequence item's chunk id identifies a group's member run —
+ * the renderer draws the membership boundary box around exactly those runs
+ * (ungrouped and trailing runs stay unwrapped). */
+export function isGroupMemberChunk(chunk: string): boolean {
+  return chunk.startsWith(GROUP_HEADER_DROP_PREFIX)
+}
+
 export function groupEmptyDropId(groupId: string): string {
   return `${GROUP_EMPTY_DROP_PREFIX}${groupId}`
 }

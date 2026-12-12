@@ -45,11 +45,17 @@ import { sessionControlFlags, SortableSessionItem } from './SessionRow'
 import {
   groupEmptyDropId,
   groupHeaderDropId,
+  isGroupMemberChunk,
   UNGROUPED_EMPTY_DROP_ID,
   type ManualSequenceItem,
 } from './sessionGroups'
 
 const CONFIRM_RESET_MS = 4000
+
+/** The membership boundary box around each expanded group's member rows
+ * (and around an empty expanded group's drop slot): a quiet inset panel —
+ * the rows keep their full width inside it, so drag targets barely move. */
+const GROUP_BOX_CLASS = 'mx-1 my-0.5 rounded-lg border border-border/60 py-0.5'
 
 interface DisplayPrefs {
   showSessionIdPrefix: boolean
@@ -309,19 +315,42 @@ export function SessionGroupSections({
             suppressEpoch for one exitDuration — the key changes, so the old
             presences unmount outright in that same commit instead of keeping
             relocated rows alive as half-exited duplicates. */}
-        {chunks.map((chunk) =>
-          chunk.kind === 'rows' ? (
-            <AnimatePresence
-              key={(suppressEpoch > 0 ? `s${suppressEpoch}:` : '') + chunk.key}
-              initial={false}
-              mode="sync"
-            >
-              {chunk.rows.map((item) => renderItem(item))}
-            </AnimatePresence>
-          ) : (
-            renderItem(chunk.item)
-          )
-        )}
+        {chunks.map((chunk) => {
+          if (chunk.kind === 'rows') {
+            const presence = (
+              <AnimatePresence
+                key={(suppressEpoch > 0 ? `s${suppressEpoch}:` : '') + chunk.key}
+                initial={false}
+                mode="sync"
+              >
+                {chunk.rows.map((item) => renderItem(item))}
+              </AnimatePresence>
+            )
+            // Group member runs draw the membership boundary box; ungrouped
+            // and trailing runs render bare. The wrapper is presentation
+            // only — the presence key (and the commit-epoch remount) is
+            // untouched, and dnd-kit measures the row nodes, not chunks.
+            if (!isGroupMemberChunk(chunk.key)) return presence
+            return (
+              <div key={chunk.key} data-testid="session-group-box" className={GROUP_BOX_CLASS}>
+                {presence}
+              </div>
+            )
+          }
+          if (chunk.item.kind === 'group-slot') {
+            // An expanded empty group: the box bounds its drop slot.
+            return (
+              <div
+                key={groupEmptyDropId(chunk.item.groupId)}
+                data-testid="session-group-box"
+                className={GROUP_BOX_CLASS}
+              >
+                {renderItem(chunk.item)}
+              </div>
+            )
+          }
+          return renderItem(chunk.item)
+        })}
       </SortableContext>
     </DndContext>
   )
