@@ -1,31 +1,32 @@
 /**
  * Pure logic for collapsible named session groups in the sidebar's manual
- * sort mode. The persisted order is a flat tagged array (see
- * `ManualSessionOrderEntry` in shared/syncedSettings): session entries belong
- * to the group entry most recently preceding them, or to the ungrouped
- * region (the entries before the first group entry). The sidebar renders in
- * entries-array order, so a group section can sit anywhere — above the
- * ungrouped sessions, below them, or between sessions of another group.
- * SessionList renders status/created sorts exactly as before; this
- * module applies only in manual mode, and only once at least one group
- * exists (a group-free manual order keeps the original flat list path).
+ * sort mode. manualSessionOrder v2 (see `ManualSessionOrder` in
+ * shared/syncedSettings) decouples position from membership: `order` is the
+ * display sequence — session keys and group ids, interleaved arbitrarily —
+ * and each group lists its members explicitly, a key living in at most one
+ * group's `members`. Dragging a header reorders only the group's position in
+ * `order` (moveHeaderToIndex); sessions join or leave a group only by
+ * dropping into or out of one (addSessionToGroup / removeSessionFromGroup).
+ * Repositioning a group can therefore never absorb surrounding sessions.
+ *
+ * Member rows render nested under their header, so member keys do not sit in
+ * `order`; every other live session key either has an `order` slot (an
+ * ungrouped row) or no entry at all (renders at the very end, mirroring the
+ * flat list's "new sessions go to the end"). SessionList renders
+ * status/created sorts exactly as before; this module applies only in manual
+ * mode, and only once at least one group exists (a group-free manual order
+ * keeps the original flat list path).
  */
-import type { ManualSessionOrderEntry } from '@shared/syncedSettings'
-import { MANUAL_GROUP_MAX_LABEL } from '@shared/syncedSettings'
+import type { ManualSessionGroup, ManualSessionOrder } from '@shared/syncedSettings'
+import { MANUAL_GROUP_MAX_LABEL, MANUAL_ORDER_MAX_GROUPS } from '@shared/syncedSettings'
 
-export type ManualSessionEntry = ManualSessionOrderEntry
+export type ManualSessionState = ManualSessionOrder
+export type { ManualSessionGroup, ManualSessionOrder }
 
-export interface ManualSessionGroupEntry {
-  type: 'group'
-  id: string
-  label: string
-  collapsed: boolean
-}
+export const MAX_GROUPS = MANUAL_ORDER_MAX_GROUPS
 
-export const MAX_GROUPS = 50
-
-export function isGroupEntry(entry: ManualSessionEntry): entry is ManualSessionGroupEntry {
-  return entry.type === 'group'
+export function emptyManualSessionOrder(): ManualSessionOrder {
+  return { version: 2, order: [], groups: [] }
 }
 
 /** Stable id for a new group; mirrors generatePresetId's collision retry. */
@@ -35,6 +36,14 @@ export function generateGroupId(existing: Set<string>): string {
     if (!existing.has(id)) return id
   }
   return `group-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+/** The group whose members contain the key, or null when ungrouped. */
+export function groupOf(
+  state: ManualSessionOrder,
+  sessionKey: string
+): ManualSessionGroup | null {
+  return state.groups.find((group) => group.members.includes(sessionKey)) ?? null
 }
 
 // --- Drop-target ids -------------------------------------------------------
@@ -79,484 +88,445 @@ export function isManualDropTargetId(id: string): boolean {
   )
 }
 
-// --- Regions ---------------------------------------------------------------
-
-export interface ManualGroupRegion {
-  id: string
-  label: string
-  collapsed: boolean
-  sessionIds: string[]
-}
-
-export interface ManualRegions {
-  /** Order keys of sessions outside any group, in entry order. */
-  ungroupedIds: string[]
-  groups: ManualGroupRegion[]
-}
-
-/**
- * Walk the order array once: each session entry joins the group most
- * recently preceding it, or the ungrouped region. Ungrouped entries may sit
- * before, between, or after groups; they all render in the single ungrouped
- * region at the top, in entry order.
- */
-export function buildManualRegions(entries: ManualSessionEntry[]): ManualRegions {
-  const ungroupedIds: string[] = []
-  const groups: ManualGroupRegion[] = []
-  let current: ManualGroupRegion | null = null
-  for (const entry of entries) {
-    if (isGroupEntry(entry)) {
-      current = { id: entry.id, label: entry.label, collapsed: entry.collapsed, sessionIds: [] }
-      groups.push(current)
-      continue
-    }
-    if (current) current.sessionIds.push(entry.id)
-    else ungroupedIds.push(entry.id)
-  }
-  return { ungroupedIds, groups }
-}
-
-/**
- * Flatten regions back to a plain order-key list: ungrouped first, then each
- * group's members in group order. This is the visual order of the grouped
- * sidebar and the order keyboard navigation should follow in manual mode.
- */
-export function flatManualSessionOrder(entries: ManualSessionEntry[]): string[] {
-  const { ungroupedIds, groups } = buildManualRegions(entries)
-  return [...ungroupedIds, ...groups.flatMap((group) => group.sessionIds)]
-}
-
-export interface AssignedGroups<T> {
-  ungrouped: T[]
-  groups: { id: string; label: string; collapsed: boolean; sessions: T[] }[]
-}
-
-/**
- * Distribute already-ordered sessions into their regions. Sessions whose
- * order key is in no region (new sessions, or everything filtered the same
- * way) append to the ungrouped region in the given order, mirroring the flat
- * list's "new sessions go to the end".
- */
-export function assignSessionsToRegions<T>(
-  sessions: readonly T[],
-  getOrderKey: (session: T) => string,
-  regions: ManualRegions
-): AssignedGroups<T> {
-  const regionOf = new Map<string, 'ungrouped' | string>()
-  for (const id of regions.ungroupedIds) regionOf.set(id, 'ungrouped')
-  for (const group of regions.groups) {
-    for (const id of group.sessionIds) regionOf.set(id, group.id)
-  }
-
-  const ungrouped: T[] = []
-  const byGroup = new Map<string, T[]>(
-    regions.groups.map((group) => [group.id, [] as T[]])
-  )
-  for (const session of sessions) {
-    const region = regionOf.get(getOrderKey(session))
-    if (region === 'ungrouped') ungrouped.push(session)
-    else if (region !== undefined) byGroup.get(region)?.push(session)
-    else ungrouped.push(session)
-  }
-
-  return {
-    ungrouped,
-    groups: regions.groups
-      .map((group) => ({
-        id: group.id,
-        label: group.label,
-        collapsed: group.collapsed,
-        sessions: byGroup.get(group.id) ?? [],
-      })),
-  }
-}
-
 // --- Render sequence --------------------------------------------------------
 
 export type ManualSequenceItem<T> =
-  | { kind: 'session'; session: T; trailing?: boolean }
+  | { kind: 'session'; session: T; trailing?: boolean; chunk: string }
   | { kind: 'group-header'; groupId: string; label: string; collapsed: boolean; sessionCount: number }
   | { kind: 'group-slot'; groupId: string }
   | { kind: 'ungrouped-slot' }
 
 /**
- * The sidebar's visible sequence in entries-array order: one item per row or
- * slot the grouped renderer draws. Every session entry renders at its own
- * array position, so a group section sits exactly where its group entry
- * sits — above, below, or between other sessions' rows — and a group's
- * members render from their own entries right after its header. Sessions
- * whose order key is in no entry (brand-new sessions) render at the very end
- * of the sequence, mirroring the flat list's "new sessions go to the end"
- * (and sortSessions, which orders unknown keys last) — entries-based rows
- * keep the familiar ungrouped top. Collapsed groups contribute no member
- * rows (their entries skip); an empty ungrouped span and expanded empty
- * groups contribute their drop slots. Pure data — the renderer maps items to
- * elements and feeds the sortable ids to one SortableContext.
+ * The sidebar's visible sequence in `order` sequence: one item per row or
+ * slot the grouped renderer draws. A group id renders its header — with its
+ * visible members nested directly beneath it, in member-list order — and an
+ * ungrouped key renders its row at its own position, so a group section sits
+ * exactly where its id sits: above the ungrouped sessions, below them, or
+ * between them. Sessions whose key is neither in `order` nor in any group's
+ * members (brand-new sessions) render at the very end of the sequence,
+ * mirroring the flat list's "new sessions go to the end" (and sortSessions,
+ * which orders unknown keys last). Collapsed groups contribute no member
+ * rows; an expanded group with no visible members contributes its drop slot,
+ * as does the top of the list when no ungrouped row leads the sequence.
+ *
+ * Each session item carries its animation-chunk id (see
+ * SessionGroupSections): `ungrouped:<n>` per ungrouped run between headers,
+ * the header drop id for the group's members, and `trailing` for the rows
+ * new to the state. Pure data — the renderer maps items to elements and
+ * feeds the sortable ids to one SortableContext.
  */
-export function buildManualSequence<T>(
-  entries: ManualSessionEntry[],
-  assigned: AssignedGroups<T>,
+export function buildSequence<T>(
+  state: ManualSessionOrder,
+  sessions: readonly T[],
   getKey: (session: T) => string
 ): ManualSequenceItem<T>[] {
   const byKey = new Map<string, T>()
-  for (const session of assigned.ungrouped) byKey.set(getKey(session), session)
-  for (const group of assigned.groups) {
-    for (const session of group.sessions) byKey.set(getKey(session), session)
+  for (const session of sessions) byKey.set(getKey(session), session)
+  const memberOf = new Set<string>()
+  for (const group of state.groups) {
+    for (const member of group.members) memberOf.add(member)
   }
-  const entryKeys = new Set(
-    entries.filter((entry) => !isGroupEntry(entry)).map((entry) => entry.id)
-  )
-  // Visible sessions with no entry in the order array; they render after
-  // every entry, at the very end of the sequence.
-  const unknown = assigned.ungrouped.filter((session) => !entryKeys.has(getKey(session)))
-  // Visible ungrouped-span rows backed by entries — what the ungrouped slot
-  // compares against.
-  const spanRows = assigned.ungrouped.length - unknown.length
+  const orderKeys = new Set(state.order)
 
   const items: ManualSequenceItem<T>[] = []
-  let firstGroupSeen = false
-  // Membership is positional: a session entry belongs to the group entry
-  // most recently preceding it, so a collapsed group hides the rows of every
-  // session entry up to the next group entry.
-  let currentGroupCollapsed = false
-  for (const entry of entries) {
-    if (!isGroupEntry(entry)) {
-      if (currentGroupCollapsed) continue
-      const session = byKey.get(entry.id)
-      if (session !== undefined) items.push({ kind: 'session', session })
+  // The ungrouped drop slot renders above the first header when no visible
+  // ungrouped row leads the sequence — the target for header drags to the
+  // top and for dropping a session out of its group at the top.
+  let ledWithUngroupedRow = false
+  // Ungrouped runs between headers get distinct chunk ids (ungrouped:1,
+  // ungrouped:2, …) so the renderer's per-run AnimatePresence chunks stay
+  // keyed and unique.
+  let ungroupedRuns = 0
+  let lastWasUngrouped = false
+  for (const key of state.order) {
+    const group = state.groups.find((candidate) => candidate.id === key)
+    if (group) {
+      if (!ledWithUngroupedRow) {
+        items.push({ kind: 'ungrouped-slot' })
+        ledWithUngroupedRow = true
+      }
+      lastWasUngrouped = false
+      const visibleMembers = group.members.filter((member) => byKey.has(member))
+      items.push({
+        kind: 'group-header',
+        groupId: group.id,
+        label: group.label,
+        collapsed: group.collapsed,
+        sessionCount: visibleMembers.length,
+      })
+      if (!group.collapsed) {
+        for (const member of visibleMembers) {
+          items.push({
+            kind: 'session',
+            session: byKey.get(member)!,
+            chunk: groupHeaderDropId(group.id),
+          })
+        }
+      }
+      if (!group.collapsed && visibleMembers.length === 0) {
+        items.push({ kind: 'group-slot', groupId: group.id })
+      }
       continue
     }
-    if (!firstGroupSeen) {
-      firstGroupSeen = true
-      if (spanRows === 0) items.push({ kind: 'ungrouped-slot' })
-    }
-    currentGroupCollapsed = entry.collapsed
-    const group = assigned.groups.find((candidate) => candidate.id === entry.id)
-    items.push({
-      kind: 'group-header',
-      groupId: entry.id,
-      label: entry.label,
-      collapsed: entry.collapsed,
-      sessionCount: group?.sessions.length ?? 0,
-    })
-    // Member rows come from their own session entries as the walk continues;
-    // an expanded group with no visible member rows shows its drop slot.
-    if (!entry.collapsed && (!group || group.sessions.length === 0)) {
-      items.push({ kind: 'group-slot', groupId: entry.id })
+    if (memberOf.has(key)) continue
+    const session = byKey.get(key)
+    if (session === undefined) continue
+    if (!lastWasUngrouped) ungroupedRuns += 1
+    lastWasUngrouped = true
+    ledWithUngroupedRow = true
+    items.push({ kind: 'session', session, chunk: `ungrouped:${ungroupedRuns}` })
+  }
+  // Visible sessions with no order entry and no membership render after
+  // everything, in the given (sorted) order.
+  for (const [key, session] of byKey) {
+    if (!orderKeys.has(key) && !memberOf.has(key)) {
+      items.push({ kind: 'session', session, trailing: true, chunk: 'trailing' })
     }
   }
-  // Group-free entries have no grouped renderer; keep the function total by
-  // emitting the unknown sessions at the end. The trailing flag lets the
-  // renderer keep them in their own animation chunk, separate from the last
-  // group's member rows.
-  for (const session of unknown) items.push({ kind: 'session', session, trailing: true })
   return items
+}
+
+/**
+ * Flatten the state to a plain order-key list: `order` walked top to bottom,
+ * each group id expanding to its members in place — the visual order of the
+ * grouped sidebar and the order keyboard navigation should follow in manual
+ * mode. Groups missing from `order` (post-migration they are always present,
+ * but tolerate hand-corrupted states) contribute their members at the end.
+ */
+export function flatManualSessionOrder(state: ManualSessionOrder): string[] {
+  const keys: string[] = []
+  const seenGroups = new Set<string>()
+  for (const key of state.order) {
+    const group = state.groups.find((candidate) => candidate.id === key)
+    if (group) {
+      seenGroups.add(group.id)
+      keys.push(...group.members)
+    } else {
+      keys.push(key)
+    }
+  }
+  for (const group of state.groups) {
+    if (!seenGroups.has(group.id)) keys.push(...group.members)
+  }
+  return keys
 }
 
 // --- Drop resolution -------------------------------------------------------
 
 export interface ManualDropDecision {
-  /** Group to drop into, or null for the ungrouped region. */
-  targetGroupId: string | null
-  /** Session row the drop aims at, or null for append-to-region. */
-  overSessionId: string | null
+  kind:
+    | 'header'        // a group header: join/append to that group
+    | 'group-slot'    // an empty expanded group's slot: join/append
+    | 'ungrouped-slot' // the empty top span: leave any group / move to front
+    | 'row'           // a session row: reorder or join per the row's group
+  /** The group involved: the header/slot's group; for a row, the group
+   * owning it (null when the row is ungrouped). */
+  groupId: string | null
+  /** The over key itself — a group id for headers, a session order key
+   * otherwise; null for the slots. */
+  targetKey: string | null
 }
 
 /**
- * Map a dnd-kit `over` id to a move target. Headers and empty-region slots
- * mean "append to that region"; a session row means "take that row's slot".
+ * Map a dnd-kit `over` id to a drop decision against the state. Headers and
+ * empty-group slots mean "join that group"; the ungrouped slot means "leave
+ * any group / move to the front"; a session row resolves to its owning
+ * group (null = ungrouped) so the caller can distinguish a within-group
+ * reorder from a cross-group join.
  */
-export function resolveManualDrop(regions: ManualRegions, overId: string): ManualDropDecision | null {
-  if (overId === UNGROUPED_EMPTY_DROP_ID) return { targetGroupId: null, overSessionId: null }
-  if (overId.startsWith(GROUP_HEADER_DROP_PREFIX)) {
-    return { targetGroupId: overId.slice(GROUP_HEADER_DROP_PREFIX.length), overSessionId: null }
+export function resolveManualDrop(
+  state: ManualSessionOrder,
+  overId: string
+): ManualDropDecision | null {
+  if (overId === UNGROUPED_EMPTY_DROP_ID) {
+    return { kind: 'ungrouped-slot', groupId: null, targetKey: null }
   }
-  if (overId.startsWith(GROUP_EMPTY_DROP_PREFIX)) {
-    return { targetGroupId: overId.slice(GROUP_EMPTY_DROP_PREFIX.length), overSessionId: null }
-  }
-  if (regions.ungroupedIds.includes(overId)) return { targetGroupId: null, overSessionId: overId }
-  for (const group of regions.groups) {
-    if (group.sessionIds.includes(overId)) {
-      return { targetGroupId: group.id, overSessionId: overId }
-    }
-  }
-  return null
+  const headerGroup = groupHeaderGroupId(overId)
+  if (headerGroup) return { kind: 'header', groupId: headerGroup, targetKey: headerGroup }
+  const slotGroup = groupEmptyGroupId(overId)
+  if (slotGroup) return { kind: 'group-slot', groupId: slotGroup, targetKey: null }
+  const group = groupOf(state, overId)
+  return { kind: 'row', groupId: group?.id ?? null, targetKey: overId }
 }
 
 // --- Order operations -------------------------------------------------------
-// Every operation returns a fresh entries array (or the same reference when
-// nothing changed) so zustand and the synced-settings subscriber can compare
+// Every operation returns a fresh state (or the same reference when nothing
+// would change) so zustand and the synced-settings subscriber can compare
 // identities as usual.
 
-function newGroupId(entries: ManualSessionEntry[]): string {
-  return generateGroupId(new Set(entries.map((entry) => entry.id)))
+function membersWithout(group: ManualSessionGroup, sessionKey: string): string[] {
+  return group.members.filter((member) => member !== sessionKey)
+}
+
+function groupsWithMembers(
+  state: ManualSessionOrder,
+  groupId: string,
+  members: string[]
+): ManualSessionGroup[] {
+  return state.groups.map((group) =>
+    group.id === groupId && group.members !== members ? { ...group, members } : group
+  )
+}
+
+function orderEquals(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((key, index) => key === b[index])
+}
+
+/**
+ * Reorder a group id within `order` — display position only, membership is
+ * never touched. `targetKey === null` places the group at the very top;
+ * otherwise it anchors at the order entry to sit above (placeAfter false) or
+ * below (placeAfter true). An anchor that is the group's own id is a no-op,
+ * and an anchor key absent from `order` (a trailing row) anchors at the ends
+ * of the list: above it is the very top, below it the very end.
+ */
+export function moveHeaderToIndex(
+  order: string[],
+  groupId: string,
+  targetKey: string | null,
+  placeAfter: boolean
+): string[] {
+  const from = order.indexOf(groupId)
+  if (from === -1 || targetKey === groupId) return order
+  const without = order.filter((_, index) => index !== from)
+  let insertAt: number
+  if (targetKey === null) {
+    insertAt = 0
+  } else {
+    const anchorIndex = without.indexOf(targetKey)
+    insertAt = anchorIndex === -1
+      ? (placeAfter ? without.length : 0)
+      : anchorIndex + (placeAfter ? 1 : 0)
+  }
+  if (insertAt === from) return order
+  return [...without.slice(0, insertAt), groupId, ...without.slice(insertAt)]
+}
+
+/** Where a joining session lands inside the target group's member list.
+ * Omitted, the session appends (dropping on a header or empty slot). */
+export interface ManualMemberAnchor {
+  targetMemberKey: string
+  placeAfter: boolean
+}
+
+/**
+ * Make the session a member of the group: removed from any other group's
+ * members and from its old `order` slot (member rows render nested), then
+ * appended to the target group's members — or, with an anchor, placed at
+ * that member's slot (above it when placeAfter is false, below when true).
+ * Unknown group ids return the same reference; a session already the last
+ * member joining without an anchor is a no-op.
+ */
+export function addSessionToGroup(
+  state: ManualSessionOrder,
+  sessionKey: string,
+  groupId: string,
+  anchor?: ManualMemberAnchor
+): ManualSessionOrder {
+  const target = state.groups.find((group) => group.id === groupId)
+  if (!target) return state
+
+  let touched = false
+  const nextGroups = state.groups.map((group) => {
+    if (group.id === groupId) return group
+    if (!group.members.includes(sessionKey)) return group
+    touched = true
+    return { ...group, members: membersWithout(group, sessionKey) }
+  })
+
+  const withoutSelf = membersWithout(target, sessionKey)
+  const members = [...withoutSelf]
+  if (anchor) {
+    const anchorIndex = withoutSelf.indexOf(anchor.targetMemberKey)
+    const insertAt = anchorIndex === -1
+      ? members.length
+      : anchorIndex + (anchor.placeAfter ? 1 : 0)
+    members.splice(insertAt, 0, sessionKey)
+  } else {
+    members.push(sessionKey)
+  }
+  if (orderEquals(members, target.members)) {
+    return touched ? { ...state, groups: nextGroups } : state
+  }
+
+  const order = state.order.filter((key) => key !== sessionKey)
+  return {
+    version: 2,
+    order,
+    groups: groupsWithMembers({ version: 2, order, groups: nextGroups }, groupId, members),
+  }
+}
+
+/**
+ * Remove the session from its group; it stays in the list as an ungrouped
+ * row by joining `order` right after the group it left, so a drag-out lands
+ * it just below the block it escaped. Not a member: same reference.
+ */
+export function removeSessionFromGroup(
+  state: ManualSessionOrder,
+  sessionKey: string
+): ManualSessionOrder {
+  const group = groupOf(state, sessionKey)
+  if (!group) return state
+  const groups = groupsWithMembers(state, group.id, membersWithout(group, sessionKey))
+  const order = [...state.order]
+  const groupIndex = order.indexOf(group.id)
+  const insertAt = groupIndex === -1 ? order.length : groupIndex + 1
+  order.splice(insertAt, 0, sessionKey)
+  return { version: 2, order, groups }
+}
+
+/**
+ * Reorder members inside one group: the dragged member takes the target
+ * member's slot (splice out, splice in at the target's post-removal index —
+ * dragging down lands after it, dragging up on it). Both keys must be
+ * members of the same group; anything else is a no-op returning the same
+ * reference.
+ */
+export function moveSessionWithinGroup(
+  state: ManualSessionOrder,
+  sessionKey: string,
+  targetMemberKey: string,
+  placeAfter: boolean
+): ManualSessionOrder {
+  const group = groupOf(state, sessionKey)
+  if (!group) return state
+  const from = group.members.indexOf(sessionKey)
+  const to = group.members.indexOf(targetMemberKey)
+  if (from === -1 || to === -1 || from === to) return state
+
+  const members = [...group.members]
+  members.splice(from, 1)
+  const reTarget = members.indexOf(targetMemberKey)
+  members.splice(placeAfter ? reTarget + 1 : reTarget, 0, sessionKey)
+  return { ...state, groups: groupsWithMembers(state, group.id, members) }
+}
+
+/**
+ * Place an ungrouped session at a slot among the ungrouped rows: it takes
+ * the target key's slot in `order` (above it when placeAfter is false,
+ * below it when true), or the very front when the target is null (the
+ * ungrouped top slot). A session still in a group leaves it first — this is
+ * the drag-out-onto-a-row path. A session with no `order` entry is inserted
+ * rather than moved; an anchor key absent from `order` anchors at the ends
+ * of the list, mirroring moveHeaderToIndex. Nothing would change: same
+ * reference.
+ */
+export function moveUngroupedSession(
+  state: ManualSessionOrder,
+  sessionKey: string,
+  targetKey: string | null,
+  placeAfter: boolean
+): ManualSessionOrder {
+  const group = groupOf(state, sessionKey)
+  const groups = group
+    ? groupsWithMembers(state, group.id, membersWithout(group, sessionKey))
+    : state.groups
+
+  const without = state.order.filter((key) => key !== sessionKey)
+  let insertAt: number
+  if (targetKey === null) {
+    insertAt = 0
+  } else {
+    const anchorIndex = without.indexOf(targetKey)
+    insertAt = anchorIndex === -1
+      ? (placeAfter ? without.length : 0)
+      : anchorIndex + (placeAfter ? 1 : 0)
+  }
+  const order = [...without.slice(0, insertAt), sessionKey, ...without.slice(insertAt)]
+  if (orderEquals(order, state.order) && groups === state.groups) return state
+  return { version: 2, order, groups }
 }
 
 /** Append a new expanded group at the end of the manual order. */
-export function createManualGroup(
-  entries: ManualSessionEntry[],
-  label: string
-): ManualSessionEntry[] {
-  if (entries.filter(isGroupEntry).length >= MAX_GROUPS) return entries
+export function createGroup(state: ManualSessionOrder, label: string): ManualSessionOrder {
+  if (state.groups.length >= MAX_GROUPS) return state
   const trimmed = label.trim().slice(0, MANUAL_GROUP_MAX_LABEL)
-  return [...entries, { type: 'group', id: newGroupId(entries), label: trimmed, collapsed: false }]
+  const id = generateGroupId(new Set([...state.groups.map((group) => group.id), ...state.order]))
+  return {
+    version: 2,
+    order: [...state.order, id],
+    groups: [...state.groups, { id, label: trimmed, collapsed: false, members: [] }],
+  }
 }
 
-export function renameManualGroup(
-  entries: ManualSessionEntry[],
+export function renameGroup(
+  state: ManualSessionOrder,
   groupId: string,
   label: string
-): ManualSessionEntry[] {
+): ManualSessionOrder {
   const trimmed = label.trim().slice(0, MANUAL_GROUP_MAX_LABEL)
-  if (trimmed.length === 0) return entries
-  return entries.map((entry) =>
-    isGroupEntry(entry) && entry.id === groupId ? { ...entry, label: trimmed } : entry
-  )
+  const group = state.groups.find((candidate) => candidate.id === groupId)
+  if (!group || trimmed.length === 0 || trimmed === group.label) return state
+  return {
+    ...state,
+    groups: state.groups.map((candidate) =>
+      candidate.id === groupId ? { ...candidate, label: trimmed } : candidate
+    ),
+  }
 }
 
 /**
- * Remove a group; its member session entries stay where they are and join
- * the ungrouped region (in the same relative order they had inside).
+ * Remove a group; its members become ungrouped, their keys appended to the
+ * end of `order` (in the same relative order they had inside). Unknown ids:
+ * same reference.
  */
-export function deleteManualGroup(
-  entries: ManualSessionEntry[],
+export function deleteGroup(state: ManualSessionOrder, groupId: string): ManualSessionOrder {
+  const group = state.groups.find((candidate) => candidate.id === groupId)
+  if (!group) return state
+  return {
+    version: 2,
+    order: [...state.order.filter((key) => key !== groupId), ...group.members],
+    groups: state.groups.filter((candidate) => candidate.id !== groupId),
+  }
+}
+
+export function toggleGroupCollapsed(
+  state: ManualSessionOrder,
   groupId: string
-): ManualSessionEntry[] {
-  return entries.filter((entry) => !(isGroupEntry(entry) && entry.id === groupId))
-}
-
-export function toggleManualGroupCollapsed(
-  entries: ManualSessionEntry[],
-  groupId: string
-): ManualSessionEntry[] {
-  return entries.map((entry) =>
-    isGroupEntry(entry) && entry.id === groupId ? { ...entry, collapsed: !entry.collapsed } : entry
-  )
-}
-
-export interface ManualGroupMoveTarget {
-  /** The group whose block the dragged group lands next to. */
-  targetGroupId: string
-  /** Insert after the target's member block; false inserts before the
-   * target's group entry (matching a drag-down vs drag-up drop). */
-  placeAfter: boolean
-}
-
-function groupIndexOf(list: ManualSessionEntry[], id: string): number {
-  for (let index = 0; index < list.length; index++) {
-    const entry = list[index]
-    if (isGroupEntry(entry) && entry.id === id) return index
+): ManualSessionOrder {
+  const group = state.groups.find((candidate) => candidate.id === groupId)
+  if (!group) return state
+  return {
+    ...state,
+    groups: state.groups.map((candidate) =>
+      candidate.id === groupId ? { ...candidate, collapsed: !candidate.collapsed } : candidate
+    ),
   }
-  return -1
-}
-
-/** End of the block starting at `start`: the next group entry, or the end
- * of the array. Session entries never follow another group's header. */
-function blockEndAfter(list: ManualSessionEntry[], start: number): number {
-  let end = start + 1
-  while (end < list.length && !isGroupEntry(list[end])) end++
-  return end
-}
-
-function sessionEntryIndexOf(list: ManualSessionEntry[], key: string): number {
-  for (let index = 0; index < list.length; index++) {
-    const entry = list[index]
-    if (!isGroupEntry(entry) && entry.id === key) return index
-  }
-  return -1
 }
 
 /**
- * Reorder groups by relocating a group's whole block: the group entry plus
- * every session entry after it up to the next group entry. Membership is
- * positional, so moving the group entry alone would orphan or misassign its
- * members — the block moves as one unit, and the collapse state, which lives
- * on the group entry object, travels with it (untouched entries keep their
- * object identity). Ungrouped entries before the first group entry are part
- * of no block, so a group moved across them neither absorbs nor orphans
- * them. Returns the same reference when nothing would change: unknown group
- * id, unknown target id, or target === group.
+ * Drop order keys and memberships whose session disappeared (killed,
+ * hibernated, renamed order key). Groups survive even when empty — the user
+ * deletes them explicitly — and the membership invariants are re-enforced:
+ * a member key never sits in `order`, a key claims at most one group (first
+ * wins), duplicate order keys keep their first occurrence. Returns the same
+ * reference when nothing is stale or invalid.
  */
-export function moveGroup(
-  entries: ManualSessionEntry[],
-  groupId: string,
-  target: ManualGroupMoveTarget
-): ManualSessionEntry[] {
-  if (groupId === target.targetGroupId) return entries
-  const from = groupIndexOf(entries, groupId)
-  if (from === -1) return entries
-  if (groupIndexOf(entries, target.targetGroupId) === -1) return entries
+export function prune(state: ManualSessionOrder, liveKeys: Set<string>): ManualSessionOrder {
+  const claimed = new Set<string>()
+  let groupsChanged = false
+  const groups = state.groups.map((group) => {
+    const members = group.members.filter((member) => {
+      if (!liveKeys.has(member) || claimed.has(member)) return false
+      claimed.add(member)
+      return true
+    })
+    if (members.length === group.members.length) return group
+    groupsChanged = true
+    return { ...group, members }
+  })
 
-  const fromEnd = blockEndAfter(entries, from)
-  const block = entries.slice(from, fromEnd)
-  const without = [...entries.slice(0, from), ...entries.slice(fromEnd)]
-  // The removal shifts the target's position when the dragged block sat
-  // before it — locate it again in the shortened array.
-  const targetStart = groupIndexOf(without, target.targetGroupId)
-  const insertAt = target.placeAfter ? blockEndAfter(without, targetStart) : targetStart
-  return [...without.slice(0, insertAt), ...block, ...without.slice(insertAt)]
-}
-
-export interface ManualGroupEntryTarget {
-  /** Order key of the session entry to anchor the block at, or null to move
-   * it to the very top of the list (entries index 0). */
-  anchorKey: string | null
-  /** Insert below the anchor's entry; false inserts above it. Ignored when
-   * anchorKey is null. */
-  placeAfter: boolean
-}
-
-/**
- * Place a group's whole block (group entry plus its member entries, the same
- * unit moveGroup relocates) at an arbitrary entries position: at the very
- * top, above a session entry, or below it — this is how a header drag puts a
- * group above the ungrouped sessions or between another group's members.
- * Membership stays positional: session entries the block lands in front of
- * join the block's group, and a group moved to the top leaves no ungrouped
- * span before it. An anchor that is one of the dragged group's own members
- * is a no-op (the block already covers it), and an anchor key with no entry
- * (a brand-new session row) anchors at the ends of the list: those rows
- * render after every entry, so above the anchor is the very top and below
- * it the very end. Returns the same reference when nothing would change:
- * unknown group id, or a member-key anchor.
- */
-export function moveGroupToEntry(
-  entries: ManualSessionEntry[],
-  groupId: string,
-  target: ManualGroupEntryTarget
-): ManualSessionEntry[] {
-  const from = groupIndexOf(entries, groupId)
-  if (from === -1) return entries
-
-  const fromEnd = blockEndAfter(entries, from)
-  const block = entries.slice(from, fromEnd)
-  const without = [...entries.slice(0, from), ...entries.slice(fromEnd)]
-
-  let insertAt: number
-  if (target.anchorKey === null) {
-    insertAt = 0
-  } else {
-    const anchorIndex = sessionEntryIndexOf(without, target.anchorKey)
-    if (anchorIndex !== -1) {
-      insertAt = target.placeAfter ? anchorIndex + 1 : anchorIndex
-    } else if (block.some((entry) => !isGroupEntry(entry) && entry.id === target.anchorKey)) {
-      // The anchor is one of the dragged group's own members.
-      return entries
-    } else {
-      // Anchor key unknown to the order array: its row renders after every
-      // entry, so the slot above it is the very top and the slot below it
-      // the very end.
-      insertAt = target.placeAfter ? without.length : 0
-    }
-  }
-  return [...without.slice(0, insertAt), ...block, ...without.slice(insertAt)]
-}
-
-export interface ManualMove {
-  /** Order key of the dragged session. */
-  activeId: string
-  /** Group to drop into, or null for the ungrouped region. */
-  targetGroupId: string | null
-  /** Row the drop aims at within the target region, or null to append. */
-  overSessionId: string | null
-  /**
-   * When the dragged session is not yet a member of the target region,
-   * whether it rendered below the over row (drop indicator below the
-   * target). The caller derives this from the rendered region order, which
-   * is the only place that knows where a session new to the order array
-   * actually shows; omit it to take the slot above the target.
-   */
-  placeAfter?: boolean
-}
-
-/**
- * Move a session to a slot in a target region, preserving every other
- * region's membership and order. Within the target region this is the same
- * array-move the flat list performs (splice out, splice in at the over row's
- * original index), so dragging down lands after the target and dragging up
- * lands on it. Dropping on a header or empty-region slot appends. Sessions
- * unknown to the order array (new sessions) are inserted rather than moved.
- *
- * Membership is positional, so the rebuild emits ungrouped entries before
- * the first group entry (the only region-free span of the array) and each
- * group's members right after its group entry. A session dragged into a
- * group therefore loses its old entry slot, and every other session keeps
- * its region and relative order.
- */
-export function moveManualSession(
-  entries: ManualSessionEntry[],
-  move: ManualMove
-): ManualSessionEntry[] {
-  const regions = buildManualRegions(entries)
-  const regionList = (targetGroupId: string | null): string[] =>
-    targetGroupId === null
-      ? regions.ungroupedIds
-      : regions.groups.find((group) => group.id === targetGroupId)?.sessionIds ?? []
-
-  const targetOriginal = [...regionList(move.targetGroupId)]
-  const from = targetOriginal.indexOf(move.activeId)
-  const to = move.overSessionId
-    ? targetOriginal.indexOf(move.overSessionId)
-    : targetOriginal.length
-  if (move.overSessionId !== null && to === -1) {
-    // The over row lives in another region than the decided target.
-    return entries
-  }
-
-  const moved = [...targetOriginal]
-  if (from === -1) {
-    moved.splice(move.placeAfter ? to + 1 : to, 0, move.activeId)
-  } else {
-    moved.splice(from, 1)
-    moved.splice(to, 0, move.activeId)
-  }
-
-  // New member list per region: the target region after the move, every
-  // other region unchanged minus the dragged session.
-  const queues = new Map<string | null, string[]>()
-  queues.set(null, move.targetGroupId === null
-    ? moved
-    : regions.ungroupedIds.filter((id) => id !== move.activeId))
-  for (const group of regions.groups) {
-    queues.set(group.id, group.id === move.targetGroupId
-      ? moved
-      : group.sessionIds.filter((id) => id !== move.activeId))
-  }
-
-  const ungroupedQueue = [...(queues.get(null) ?? [])]
-  const next: ManualSessionEntry[] = []
-  let groupsEmitted = false
-  for (const entry of entries) {
-    if (!isGroupEntry(entry)) continue
-    if (!groupsEmitted) {
-      for (const id of ungroupedQueue.splice(0)) next.push({ type: 'session', id })
-      groupsEmitted = true
-    }
-    next.push(entry)
-    for (const id of (queues.get(entry.id) ?? []).splice(0)) {
-      next.push({ type: 'session', id })
-    }
-  }
-  // Group-free orders have no group entries: emit everything ungrouped.
-  for (const id of ungroupedQueue.splice(0)) next.push({ type: 'session', id })
-  return next
-}
-
-/**
- * Drop order entries whose session disappeared (killed, hibernated, renamed
- * order key). Groups survive even when empty — the user deletes them
- * explicitly. Mirrors the flat list's stale-id cleanup.
- */
-export function pruneManualSessionOrder(
-  entries: ManualSessionEntry[],
-  validIds: Set<string>
-): ManualSessionEntry[] {
+  const groupIds = new Set(state.groups.map((group) => group.id))
   const seen = new Set<string>()
-  const next = entries.filter((entry) => {
-    if (isGroupEntry(entry)) return true
-    if (!validIds.has(entry.id) || seen.has(entry.id)) return false
-    seen.add(entry.id)
+  const order = state.order.filter((key) => {
+    if (seen.has(key) || claimed.has(key)) return false
+    // Group ids survive; session keys must still be live.
+    if (!groupIds.has(key) && !liveKeys.has(key)) return false
+    seen.add(key)
     return true
   })
-  return next.length === entries.length ? entries : next
+
+  if (!groupsChanged && orderEquals(order, state.order)) return state
+  return { version: 2, order, groups }
 }

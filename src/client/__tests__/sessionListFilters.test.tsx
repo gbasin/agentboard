@@ -26,7 +26,7 @@ beforeEach(() => {
   useSettingsStore.setState({
     sessionSortMode: 'created',
     sessionSortDirection: 'desc',
-    manualSessionOrder: [],
+    manualSessionOrder: { version: 2, order: [], groups: [] },
     historySessionsExpanded: false,
     showProjectName: true,
     showLastUserMessage: true,
@@ -45,7 +45,7 @@ afterEach(() => {
   useSettingsStore.setState({
     sessionSortMode: 'created',
     sessionSortDirection: 'desc',
-    manualSessionOrder: [],
+    manualSessionOrder: { version: 2, order: [], groups: [] },
     historySessionsExpanded: false,
     showProjectName: true,
     showLastUserMessage: true,
@@ -108,7 +108,7 @@ describe('SessionList project filters', () => {
 })
 
 test('sort menu shares settings, preserves manual order, and excludes the filter menu', () => {
-  useSettingsStore.setState({ manualSessionOrder: [{ type: 'session', id: baseSession.id }] })
+  useSettingsStore.setState({ manualSessionOrder: { version: 2, order: [baseSession.id], groups: [] } })
   let renderer!: TestRenderer.ReactTestRenderer
   act(() => {
     renderer = TestRenderer.create(
@@ -140,7 +140,7 @@ test('sort menu shares settings, preserves manual order, and excludes the filter
   expect(useSettingsStore.getState().sessionSortMode).toBe('manual')
   select('Newest first')
   expect(useSettingsStore.getState().sessionSortDirection).toBe('desc')
-  expect(useSettingsStore.getState().manualSessionOrder).toEqual([{ type: 'session', id: baseSession.id }])
+  expect(useSettingsStore.getState().manualSessionOrder).toEqual({ version: 2, order: [baseSession.id], groups: [] })
   act(() => { useSettingsStore.setState({ sessionSortMode: 'status' }) })
   expect(sort().props.title).toBe('Sort: Needs attention')
   act(() => renderer.unmount())

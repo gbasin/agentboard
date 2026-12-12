@@ -159,7 +159,7 @@ beforeEach(() => {
   useSettingsStore.setState({
     sessionSortMode: 'created',
     sessionSortDirection: 'desc',
-    manualSessionOrder: [],
+    manualSessionOrder: { version: 2, order: [], groups: [] },
     historySessionsExpanded: false,
     hibernatingSessionsExpanded: false,
     showProjectName: true,
@@ -180,7 +180,7 @@ afterEach(() => {
   useSettingsStore.setState({
     sessionSortMode: 'created',
     sessionSortDirection: 'desc',
-    manualSessionOrder: [],
+    manualSessionOrder: { version: 2, order: [], groups: [] },
     historySessionsExpanded: false,
     hibernatingSessionsExpanded: false,
     showProjectName: true,

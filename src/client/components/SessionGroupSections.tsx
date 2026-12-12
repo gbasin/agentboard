@@ -1,20 +1,22 @@
 /**
- * Grouped manual-mode sections of the session sidebar, rendered in entries
- * order. Rendered only in "Sort: Manual order" once at least one group
+ * Grouped manual-mode sections of the session sidebar, rendered in `order`
+ * sequence. Rendered only in "Sort: Manual order" once at least one group
  * exists — status/created sorts and group-free manual orders keep
  * SessionList's original flat list.
  *
- * One SortableContext spans the flat visible sequence
- * (buildManualSequence): session rows and group headers are sibling sortable
- * items, so dnd-kit's index math is uniform across kinds and a group header
- * can be dragged to any position — above the ungrouped rows, below them, or
- * between another group's members. @dnd-kit/sortable 10.0.0 only displaces
- * items when the active and over ids are both in the sortable context
- * (disableTransforms = over found && active missing); with every row and
- * header in one context that holds for every drag, and SessionList branches
- * on active.data.kind at drag-end so the two drag kinds never cross. Empty
- * regions keep plain useDroppable slots (headers, empty groups, empty
- * ungrouped span) for "append to that region" — they are not sortable items
+ * One SortableContext spans the flat visible sequence (buildSequence):
+ * session rows and group headers are sibling sortable items, so dnd-kit's
+ * index math is uniform across kinds and a group header can be dragged to
+ * any position — above the ungrouped rows, below them, or between them.
+ * @dnd-kit/sortable 10.0.0 only displaces items when the active and over ids
+ * are both in the sortable context (disableTransforms = over found && active
+ * missing); with every row and header in one context that holds for every
+ * drag, and SessionList branches on active.data.kind at drag-end so the two
+ * drag kinds never cross. Header drags reorder display only (membership is
+ * explicit in the v2 model, so repositioning a group never absorbs
+ * sessions); sessions join or leave groups only by dropping into or out of
+ * them. Empty regions keep plain useDroppable slots (headers, empty groups,
+ * empty ungrouped span) for "join that group" — they are not sortable items
  * and never take part in the index math. SessionList owns the drag state and
  * the order mutations — the drag events are relayed to it.
  * Under the 'bottom' anchor the whole sequence renders in reverse, matching
@@ -57,7 +59,7 @@ interface DisplayPrefs {
 
 interface SessionGroupSectionsProps extends DisplayPrefs {
   anchor: SidebarAnchor
-  /** Visible rows/slots in entries order (buildManualSequence output). */
+  /** Visible rows/slots in order sequence (buildSequence output). */
   items: ManualSequenceItem<Session>[]
   showHostInfo: boolean
   prefersReducedMotion: boolean | null
@@ -65,14 +67,17 @@ interface SessionGroupSectionsProps extends DisplayPrefs {
   exitDuration: number
   /** Sessions to animate in (newly created or newly filtered in). */
   newIds: Set<string>
-  /** True for the brief window after a grouped drag commits: rows relocated
-   * across region chunks (the dragged row, or rows whose positional
-   * membership a header drag shifted) must not run exit animations, or their
-   * half-exited copies linger in the old chunk forever — the drag-state
-   * re-renders land mid-exit and reset the exiting copy's opacity, so the
-   * exit never completes. The remount key on each row-run presence below
-   * makes the commit render unmount the old presences outright. */
-  suppressRowExits: boolean
+  /** Non-zero for the brief window after a grouped drag commits: rows
+   * relocated across chunks (the dragged row, or rows whose chunk a header
+   * drag shifted) must not run exit animations, or their half-exited copies
+   * linger in the old chunk forever — the drag-state re-renders land
+   * mid-exit and reset the exiting copy's opacity, so the exit never
+   * completes. The epoch is part of each row-run presence's key below, so
+   * the commit render unmounts the old presences outright — and because
+   * every commit bumps the epoch, back-to-back commits inside the window
+   * still remount (a boolean would leave the second commit's relocations
+   * exit-animating out of their old chunks). */
+  suppressEpoch: number
   selectedSessionId: string | null
   editingSessionId: string | null
   sensors: SensorDescriptor<SensorOptions>[]
@@ -116,7 +121,7 @@ export function SessionGroupSections({
   useSafariLayoutFallback,
   exitDuration,
   newIds,
-  suppressRowExits,
+  suppressEpoch,
   selectedSessionId,
   editingSessionId,
   sensors,
@@ -173,33 +178,32 @@ export function SessionGroupSections({
   // presence, so member rows leave instantly instead of animating an exit
   // under the collapsing header — the collapse behaviour is unchanged. Kills
   // and filter-outs inside a region still animate through it. Runs split on
-  // region boundaries: the leading ungrouped span, each group's members, and
-  // the trailing sessions that are new to the order array. Headers and slots
-  // are plain keyed siblings; dnd-kit only sees the flat sortable ids.
+  // the chunk id each session item carries (buildSequence): ungrouped runs
+  // between headers, each group's members, and the trailing sessions that
+  // are new to the state. Headers and slots are plain keyed siblings;
+  // dnd-kit only sees the flat sortable ids.
   type Chunk =
     | { kind: 'rows'; key: string; rows: ManualSequenceItem<Session>[] }
     | { kind: 'single'; item: ManualSequenceItem<Session> }
   const chunks = useMemo(() => {
     const next: Chunk[] = []
     let rows: ManualSequenceItem<Session>[] = []
-    let rowsKey = 'ungrouped'
-    let memberKey: string | null = null
+    let rowsKey: string | null = null
     const flush = () => {
-      if (rows.length > 0) next.push({ kind: 'rows', key: rowsKey, rows })
+      if (rows.length > 0 && rowsKey !== null) next.push({ kind: 'rows', key: rowsKey, rows })
       rows = []
     }
     for (const item of sequence) {
       if (item.kind === 'session') {
-        const want = item.trailing ? 'trailing' : (memberKey ?? 'ungrouped')
-        if (want !== rowsKey) {
+        if (item.chunk !== rowsKey) {
           flush()
-          rowsKey = want
+          rowsKey = item.chunk
         }
         rows.push(item)
         continue
       }
       flush()
-      if (item.kind === 'group-header') memberKey = groupHeaderDropId(item.groupId)
+      rowsKey = null
       next.push({ kind: 'single', item })
     }
     flush()
@@ -301,14 +305,14 @@ export function SessionGroupSections({
         {/* sync (not popLayout): without per-row layout animation, popLayout
             would overlap an exiting row with the sibling snapping into its
             place (same reason the flat list uses sync). The remount prefix on
-            the presence keys: when a grouped drag commits, SessionList arms
-            suppressRowExits for one exitDuration — the key changes, so the
-            old presences unmount outright in that same commit instead of
-            keeping relocated rows alive as half-exited duplicates. */}
+            the presence keys: when a grouped drag commits, SessionList bumps
+            suppressEpoch for one exitDuration — the key changes, so the old
+            presences unmount outright in that same commit instead of keeping
+            relocated rows alive as half-exited duplicates. */}
         {chunks.map((chunk) =>
           chunk.kind === 'rows' ? (
             <AnimatePresence
-              key={(suppressRowExits ? 's:' : '') + chunk.key}
+              key={(suppressEpoch > 0 ? `s${suppressEpoch}:` : '') + chunk.key}
               initial={false}
               mode="sync"
             >

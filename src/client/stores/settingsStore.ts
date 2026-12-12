@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
 import {
   ANTIGRAVITY_PRESET,
+  emptyManualSessionOrder,
   migrateLegacyAntigravityPreset,
   migrateManualSessionOrder,
-  type ManualSessionOrderEntry,
+  type ManualSessionOrder,
   type SyncedCommandPreset,
 } from '@shared/syncedSettings'
 import type { AgentType } from '@shared/types'
@@ -138,8 +139,8 @@ interface SettingsState {
   setSessionSortMode: (mode: SessionSortMode) => void
   sessionSortDirection: SessionSortDirection
   setSessionSortDirection: (direction: SessionSortDirection) => void
-  manualSessionOrder: ManualSessionOrderEntry[]
-  setManualSessionOrder: (order: ManualSessionOrderEntry[]) => void
+  manualSessionOrder: ManualSessionOrder
+  setManualSessionOrder: (order: ManualSessionOrder) => void
   sidebarAnchor: SidebarAnchor
   setSidebarAnchor: (anchor: SidebarAnchor) => void
   mobileAutocorrect: boolean
@@ -216,7 +217,7 @@ export const useSettingsStore = create<SettingsState>()(
       sessionSortDirection: 'desc',
       setSessionSortDirection: (direction) =>
         set({ sessionSortDirection: direction }),
-      manualSessionOrder: [],
+      manualSessionOrder: emptyManualSessionOrder(),
       setManualSessionOrder: (order) => set({ manualSessionOrder: order }),
       sidebarAnchor: 'top',
       setSidebarAnchor: (anchor) => set({ sidebarAnchor: anchor }),
@@ -308,13 +309,14 @@ export const useSettingsStore = create<SettingsState>()(
     {
       name: 'agentboard-settings',
       storage: createJSONStorage(() => safeStorage),
-      version: 12,
+      version: 13,
       migrate: (persistedState: unknown, version: number) => {
         const state = persistedState as Record<string, unknown>
-        // v12: the manual order grew tagged group entries. Legacy plain
-        // string arrays (and anything malformed) normalize here; the sync
-        // boundary (applySyncedSettings) re-runs the same migration on
-        // server-held values.
+        // v13: manualSessionOrder grew explicit membership (order + groups).
+        // Legacy plain string arrays, the v1 tagged positional entries, and
+        // anything malformed normalize here; the sync boundary
+        // (applySyncedSettings) re-runs the same migration on server-held
+        // values.
         if (state.manualSessionOrder !== undefined) {
           state.manualSessionOrder = migrateManualSessionOrder(state.manualSessionOrder)
         }
