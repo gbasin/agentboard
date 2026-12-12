@@ -1,5 +1,12 @@
 import { useState, useEffect } from 'react'
-import { ANTIGRAVITY_PRESET, migrateLegacyAntigravityPreset, type SyncedCommandPreset } from '@shared/syncedSettings'
+import {
+  ANTIGRAVITY_PRESET,
+  emptyManualSessionOrder,
+  migrateLegacyAntigravityPreset,
+  migrateManualSessionOrder,
+  type ManualSessionOrder,
+  type SyncedCommandPreset,
+} from '@shared/syncedSettings'
 import type { AgentType } from '@shared/types'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
@@ -63,6 +70,9 @@ export const DEFAULT_PRESETS: CommandPreset[] = [
   { id: 'devin', label: 'Devin', command: 'devin', isBuiltIn: true, agentType: 'devin' },
   { id: 'omp', label: 'OMP', command: 'omp', isBuiltIn: true, agentType: 'omp' },
   ANTIGRAVITY_PRESET,
+  // Icon + launch only: no detection adapter infers kimi yet, so no agentType;
+  // the glyph resolves through AgentIcon's command-prefix match.
+  { id: 'kimi', label: 'Kimi', command: 'kimi', isBuiltIn: true },
 ]
 
 // Validation and helper functions
@@ -74,7 +84,7 @@ export function isValidPreset(p: unknown): p is CommandPreset {
     typeof obj.label === 'string' && obj.label.trim().length >= 1 && obj.label.length <= 64 &&
     typeof obj.command === 'string' && obj.command.trim().length >= 1 && obj.command.length <= 1024 &&
     typeof obj.isBuiltIn === 'boolean' &&
-    (obj.agentType === undefined || obj.agentType === 'claude' || obj.agentType === 'codex' || obj.agentType === 'pi' || obj.agentType === 'devin' || obj.agentType === 'grok' || obj.agentType === 'antigravity' || obj.agentType === 'omp' || obj.agentType === 'claude-rp')
+    (obj.agentType === undefined || obj.agentType === 'claude' || obj.agentType === 'codex' || obj.agentType === 'pi' || obj.agentType === 'devin' || obj.agentType === 'grok' || obj.agentType === 'antigravity' || obj.agentType === 'omp' || obj.agentType === 'claude-rp' || obj.agentType === 'kimi')
   )
 }
 
@@ -129,8 +139,8 @@ interface SettingsState {
   setSessionSortMode: (mode: SessionSortMode) => void
   sessionSortDirection: SessionSortDirection
   setSessionSortDirection: (direction: SessionSortDirection) => void
-  manualSessionOrder: string[]
-  setManualSessionOrder: (order: string[]) => void
+  manualSessionOrder: ManualSessionOrder
+  setManualSessionOrder: (order: ManualSessionOrder) => void
   sidebarAnchor: SidebarAnchor
   setSidebarAnchor: (anchor: SidebarAnchor) => void
   mobileAutocorrect: boolean
@@ -207,7 +217,7 @@ export const useSettingsStore = create<SettingsState>()(
       sessionSortDirection: 'desc',
       setSessionSortDirection: (direction) =>
         set({ sessionSortDirection: direction }),
-      manualSessionOrder: [],
+      manualSessionOrder: emptyManualSessionOrder(),
       setManualSessionOrder: (order) => set({ manualSessionOrder: order }),
       sidebarAnchor: 'top',
       setSidebarAnchor: (anchor) => set({ sidebarAnchor: anchor }),
@@ -299,9 +309,17 @@ export const useSettingsStore = create<SettingsState>()(
     {
       name: 'agentboard-settings',
       storage: createJSONStorage(() => safeStorage),
-      version: 11,
+      version: 13,
       migrate: (persistedState: unknown, version: number) => {
         const state = persistedState as Record<string, unknown>
+        // v13: manualSessionOrder grew explicit membership (order + groups).
+        // Legacy plain string arrays, the v1 tagged positional entries, and
+        // anything malformed normalize here; the sync boundary
+        // (applySyncedSettings) re-runs the same migration on server-held
+        // values.
+        if (state.manualSessionOrder !== undefined) {
+          state.manualSessionOrder = migrateManualSessionOrder(state.manualSessionOrder)
+        }
         // This preference is device-local: retain only this platform's old choice.
         if (version < 9) {
           const previous = isAndroidDevice() ? state.androidAutocorrect : state.iosAutocorrect

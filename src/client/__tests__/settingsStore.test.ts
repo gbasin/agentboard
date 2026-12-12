@@ -210,6 +210,44 @@ describe('command preset helpers', () => {
   })
 })
 
+describe('built-in command presets', () => {
+  test('lists every built-in id exactly once', () => {
+    expect(DEFAULT_PRESETS.map((preset) => preset.id)).toEqual([
+      'claude',
+      'codex',
+      'pi',
+      'grok',
+      'devin',
+      'omp',
+      'antigravity',
+      'kimi',
+    ])
+    expect(new Set(DEFAULT_PRESETS.map((preset) => preset.id)).size).toBe(DEFAULT_PRESETS.length)
+  })
+
+  test('kimi is a launch-only built-in without an agentType', () => {
+    const kimi = DEFAULT_PRESETS.find((preset) => preset.id === 'kimi')
+    expect(kimi).toEqual({
+      id: 'kimi',
+      label: 'Kimi',
+      command: 'kimi',
+      isBuiltIn: true,
+    })
+    expect(isValidPreset(kimi)).toBe(true)
+    // The kimi icon id is accepted on custom presets even though it is not
+    // part of the AgentType union (client-side icon id only).
+    expect(
+      isValidPreset({
+        id: 'custom-kimi',
+        label: 'Mine',
+        command: 'kimi --help',
+        isBuiltIn: false,
+        agentType: 'kimi',
+      }),
+    ).toBe(true)
+  })
+})
+
 describe('command preset actions', () => {
   test('updates preset command', () => {
     useSettingsStore.setState({
@@ -382,7 +420,7 @@ describe('preset migration', () => {
     ])
     expect(defaultPresetId).toBe(custom.id)
     const persisted = JSON.parse(storage.getItem('agentboard-settings')!)
-    expect(persisted.version).toBe(11)
+    expect(persisted.version).toBe(13)
     await useSettingsStore.persist.rehydrate()
     expect(useSettingsStore.getState().commandPresets).toEqual(commandPresets)
   })
@@ -437,7 +475,7 @@ describe('preset migration', () => {
 describe('settings persistence migration', () => {
   test('runs the hibernating/history expansion rename for v5 persisted state', async () => {
     const options = useSettingsStore.persist.getOptions()
-    expect(options.version).toBe(11)
+    expect(options.version).toBe(13)
     if (!options.migrate) {
       throw new Error('Expected settings migration to be configured')
     }
@@ -455,23 +493,111 @@ describe('settings persistence migration', () => {
 })
 
 describe('manual session order persistence', () => {
-  test('setManualSessionOrder writes the order to persisted settings', () => {
-    useSettingsStore.getState().setManualSessionOrder(['abc123', 'session:@2'])
+  test('setManualSessionOrder writes the v2 state to persisted settings', () => {
+    useSettingsStore.getState().setManualSessionOrder({
+      version: 2,
+      order: ['abc123', 'group-1', 'session:@2'],
+      groups: [{ id: 'group-1', label: 'Work', collapsed: false, members: ['session:@2'] }],
+    })
 
     const persisted = JSON.parse(storage.getItem('agentboard-settings') || '{}')
-    expect(persisted.state.manualSessionOrder).toEqual(['abc123', 'session:@2'])
+    expect(persisted.state.manualSessionOrder).toEqual({
+      version: 2,
+      order: ['abc123', 'group-1', 'session:@2'],
+      groups: [{ id: 'group-1', label: 'Work', collapsed: false, members: ['session:@2'] }],
+    })
   })
 
-  test('persisted manual order rehydrates into the store', async () => {
+  test('persisted v2 manual order rehydrates into the store', async () => {
     storage.setItem('agentboard-settings', JSON.stringify({
-      state: { manualSessionOrder: ['session:@7'], sessionSortMode: 'manual' },
-      version: 6,
+      state: {
+        manualSessionOrder: { version: 2, order: ['session:@7'], groups: [] },
+        sessionSortMode: 'manual',
+      },
+      version: 13,
     }))
 
     await useSettingsStore.persist.rehydrate()
 
-    expect(useSettingsStore.getState().manualSessionOrder).toEqual(['session:@7'])
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual({
+      version: 2,
+      order: ['session:@7'],
+      groups: [],
+    })
     expect(useSettingsStore.getState().sessionSortMode).toBe('manual')
+  })
+
+  test('legacy tagged manual order migrates into the v2 shape', async () => {
+    storage.setItem('agentboard-settings', JSON.stringify({
+      state: {
+        manualSessionOrder: [
+          { type: 'group', id: 'group-1', label: 'Work', collapsed: false },
+          { type: 'session', id: 'session:@7' },
+          { type: 'session', id: 'abc123' },
+        ],
+        sessionSortMode: 'manual',
+      },
+      version: 12,
+    }))
+
+    await useSettingsStore.persist.rehydrate()
+
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual({
+      version: 2,
+      order: ['group-1'],
+      groups: [{ id: 'group-1', label: 'Work', collapsed: false, members: ['session:@7', 'abc123'] }],
+    })
+    const saved = JSON.parse(storage.getItem('agentboard-settings')!)
+    expect(saved.version).toBe(13)
+    expect(saved.state.manualSessionOrder).toEqual({
+      version: 2,
+      order: ['group-1'],
+      groups: [{ id: 'group-1', label: 'Work', collapsed: false, members: ['session:@7', 'abc123'] }],
+    })
+  })
+
+  test('legacy string manual order migrates into an ungrouped v2 order', async () => {
+    storage.setItem('agentboard-settings', JSON.stringify({
+      state: { manualSessionOrder: ['session:@7', 'abc123'], sessionSortMode: 'manual' },
+      version: 11,
+    }))
+
+    await useSettingsStore.persist.rehydrate()
+
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual({
+      version: 2,
+      order: ['session:@7', 'abc123'],
+      groups: [],
+    })
+    const saved = JSON.parse(storage.getItem('agentboard-settings')!)
+    expect(saved.version).toBe(13)
+    expect(saved.state.manualSessionOrder).toEqual({
+      version: 2,
+      order: ['session:@7', 'abc123'],
+      groups: [],
+    })
+  })
+
+  test('garbage manual order migrates to empty instead of poisoning the store', async () => {
+    storage.setItem('agentboard-settings', JSON.stringify({
+      state: { manualSessionOrder: 'oops' },
+      version: 11,
+    }))
+
+    await useSettingsStore.persist.rehydrate()
+
+    expect(useSettingsStore.getState().manualSessionOrder).toEqual({ version: 2, order: [], groups: [] })
+  })
+
+  test('the migration step of an older settings blob still renames its manual order', () => {
+    const options = useSettingsStore.persist.getOptions()
+    if (!options.migrate) throw new Error('Expected settings migration to be configured')
+    const migrated = Promise.resolve(options.migrate({
+      manualSessionOrder: ['a', 'b'],
+    }, 10)) as Promise<Record<string, unknown>>
+    return migrated.then((state) => {
+      expect(state.manualSessionOrder).toEqual({ version: 2, order: ['a', 'b'], groups: [] })
+    })
   })
 })
 
@@ -497,7 +623,7 @@ describe('mobile autocorrect migration', () => {
         await useSettingsStore.persist.rehydrate()
         expect(useSettingsStore.getState().mobileAutocorrect).toBe(expected)
         const saved = JSON.parse(storage.getItem('agentboard-settings')!)
-        expect(saved.version).toBe(11)
+        expect(saved.version).toBe(13)
         expect(saved.state.mobileAutocorrect).toBe(expected)
         expect(saved.state).not.toHaveProperty('iosAutocorrect')
         expect(saved.state).not.toHaveProperty('androidAutocorrect')

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { applyPrStatus, refreshPrStatus } from './lib/prStatus'
 import type { AgentSession, ServerMessage, Session, SessionKillSource } from '@shared/types'
 import SidebarControls from './components/SidebarControls'
+import { flatManualSessionOrder } from './components/sessionGroups'
 import SessionList from './components/SessionList'
 import Terminal from './components/Terminal'
 import NewSessionModal from './components/NewSessionModal'
@@ -569,14 +570,31 @@ export default function App() {
     (state) => state.manualSessionOrder
   )
 
+  // Manual mode: keyboard navigation follows the sidebar's visual order —
+  // ungrouped sessions, then each group's members (see sessionGroups.ts).
+  // Collapsed groups render no member rows, so their members are excluded:
+  // navigating or auto-selecting onto one would switch the terminal to a
+  // session with no visible row to highlight or scroll to.
+  const manualOrder = useMemo(() => {
+    if (sessionSortMode !== 'manual') return undefined
+    const collapsedMembers = new Set(
+      manualSessionOrder.groups
+        .filter((group) => group.collapsed)
+        .flatMap((group) => group.members)
+    )
+    return flatManualSessionOrder(manualSessionOrder).filter(
+      (key) => !collapsedMembers.has(key)
+    )
+  }, [sessionSortMode, manualSessionOrder])
+
   const sortedSessions = useMemo(
     () =>
       sortSessions(sessions, {
         mode: sessionSortMode,
         direction: sessionSortDirection,
-        manualOrder: manualSessionOrder,
+        manualOrder,
       }),
-    [sessions, sessionSortMode, sessionSortDirection, manualSessionOrder]
+    [sessions, sessionSortMode, sessionSortDirection, manualOrder]
   )
 
   // Apply filters to sorted sessions for keyboard navigation

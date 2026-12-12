@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useMemo, forwardRef, type ReactNode } from 'react'
+import { useState, useRef, useEffect, useCallback, useMemo, type ReactNode } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import {
   DndContext,
@@ -12,17 +12,11 @@ import {
 } from '@dnd-kit/core'
 import {
   SortableContext,
-  useSortable,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
-import { CSS } from '@dnd-kit/utilities'
 import type { AgentSession, Session, SessionKillSource } from '@shared/types'
 import { freezeListOrderDuringDrag, getSessionOrderKey, getUniqueHosts, getUniqueProjects, sortSessions } from '../utils/sessions'
 import { formatRelativeTime } from '../utils/time'
-import { getPathLeaf } from '../utils/sessionLabel'
-import { getSessionIdShort } from '../utils/sessionId'
-import { copyText } from '../utils/copyText'
-import { composeSortableTransform } from '../utils/sortableTransform'
 import { useSettingsStore, type SidebarAnchor } from '../stores/settingsStore'
 import { useSessionStore } from '../stores/sessionStore'
 import { getEffectiveModifier, getModifierDisplay } from '../utils/device'
@@ -31,18 +25,37 @@ import { useExitCleanup } from '../hooks/useExitCleanup'
 import { useScrollToSelection } from '../hooks/useScrollToSelection'
 import { useIsMobileLayout } from '../hooks/useMobileLayout'
 import { useBottomPinnedScroll } from '../hooks/useBottomPinnedScroll'
-import { useMenuViewportFit } from '../hooks/useMenuViewportFit'
-import AgentIcon from './AgentIcon'
-import SessionActivity from './SessionActivity'
-import { Copy01Icon, Edit05Icon, File06Icon, HandIcon, Moon01Icon, PlusIcon, XCloseIcon } from './icons'
-import { ICON_SIZE, MOBILE_ROW_TARGET_CLASS } from './controlStyles'
-import ProjectBadge from './ProjectBadge'
-import HostBadge from './HostBadge'
-import { PrChips } from './PrChips'
+import { PlusIcon } from './icons'
+import { ICON_SIZE } from './controlStyles'
 import SessionFilterButton from './SessionFilterButton'
 import SessionSortButton from './SessionSortButton'
 import SessionPreviewModal from './SessionPreviewModal'
 import { HibernatingSection, HistorySection } from './DormantSessionSections'
+import { SortableSessionItem, sessionControlFlags } from './SessionRow'
+import { SessionGroupSections } from './SessionGroupSections'
+import {
+  addSessionToGroup,
+  buildSequence,
+  createGroup,
+  deleteGroup,
+  flatManualSessionOrder,
+  groupEmptyGroupId,
+  groupHeaderDropId,
+  groupHeaderGroupId,
+  groupOf,
+  isManualDropTargetId,
+  moveHeaderToIndex,
+  moveSessionWithinGroup,
+  moveUngroupedSession,
+  prune,
+  rekeyManualSessionOrder,
+  removeSessionFromGroup,
+  renameGroup,
+  resolveManualDrop,
+  toggleGroupCollapsed,
+  UNGROUPED_EMPTY_DROP_ID,
+  type ManualSessionOrder,
+} from './sessionGroups'
 
 interface SessionListProps {
   sessions: Session[]
@@ -78,14 +91,6 @@ interface SessionListProps {
    * pinned row at the top of the column, since the first row must sit flush
    * on the filter bar. Never above the controls bar under Top. */
   notice?: ReactNode
-}
-
-/** Status pill classes for the time/activity badge */
-const statusPillClass: Record<Session['status'], string> = {
-  working: 'session-working-status',
-  waiting: 'text-muted',
-  permission: 'bg-approval/10 text-approval',
-  unknown: 'text-muted',
 }
 
 function useTimestampRefresh() {
@@ -229,7 +234,24 @@ export default function SessionList({
   const [activeId, setActiveId] = useState<string | null>(null)
   const [overId, setOverId] = useState<string | null>(null)
   const [dragOrderSnapshot, setDragOrderSnapshot] = useState<string[] | null>(null)
+  const [dragStateSnapshot, setDragStateSnapshot] = useState<ManualSessionOrder | null>(null)
   const lastNonActiveOverIdRef = useRef<string | null>(null)
+  // Grouped drags relocate rows across chunks (the dragged row, and rows
+  // whose chunk a header drag shifted). Those rows must unmount from their
+  // old chunk without an exit animation — the drag-state re-renders land
+  // mid-exit, reset the exiting copy's opacity, and leave a half-exited
+  // duplicate in the DOM forever. Each grouped commit bumps an epoch that
+  // remounts every row-run presence outright (the epoch is part of the
+  // presence keys in SessionGroupSections); it resets after a short window.
+  // An epoch — not a boolean — so back-to-back commits inside the window
+  // still flip the keys; a second commit while already suppressing would
+  // otherwise leave relocated rows exit-animating out of their old chunks.
+  const [suppressEpoch, setSuppressEpoch] = useState(0)
+  const suppressSeqRef = useRef(0)
+  const suppressRowExitsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (suppressRowExitsTimerRef.current) clearTimeout(suppressRowExitsTimerRef.current)
+  }, [])
 
   // Keep the selected row visible when selection changes (keyboard nav,
   // auto-select after kill, persisted selection on reload). A hibernating
@@ -249,31 +271,55 @@ export default function SessionList({
   )
 
 
-  // Clean up manualSessionOrder when sessions are removed
+  // Clean up manualSessionOrder when sessions are removed: stale session
+  // keys drop out of `order` and every group's members; groups survive
+  // (empty groups are deleted explicitly by the user). Sessions that gained
+  // their agent conversation id since they were grouped or ordered first
+  // have their old id-form keys rewritten to the current order key — the
+  // prune pass alone would keep them (an id is still "live") while the
+  // grouped renderer could no longer match them, silently dropping the row
+  // from its group.
   useEffect(() => {
-    if (manualSessionOrder.length === 0) return
+    if (manualSessionOrder.order.length === 0 && manualSessionOrder.groups.length === 0) return
     const currentIds = new Set<string>()
+    const remap = new Map<string, string>()
     for (const session of sessions) {
       currentIds.add(getSessionOrderKey(session))
       currentIds.add(session.id)
+      const orderKey = getSessionOrderKey(session)
+      if (orderKey !== session.id) remap.set(session.id, orderKey)
     }
     for (const session of dormantSessions) {
       currentIds.add(session.sessionId)
     }
-    const validOrder = manualSessionOrder.filter((id) => currentIds.has(id))
-    if (validOrder.length !== manualSessionOrder.length) {
+    const rekeyed = remap.size > 0
+      ? rekeyManualSessionOrder(manualSessionOrder, remap)
+      : manualSessionOrder
+    const validOrder = prune(rekeyed, currentIds)
+    if (validOrder !== manualSessionOrder) {
       setManualSessionOrder(validOrder)
     }
   }, [sessions, dormantSessions, manualSessionOrder, setManualSessionOrder])
+
+  // Manual mode's flat order for sortSessions: ungrouped sessions in `order`
+  // sequence, then each group's members — the visual order of the grouped
+  // sidebar.
+  const manualIdOrder = useMemo(
+    () =>
+      sessionSortMode === 'manual'
+        ? flatManualSessionOrder(manualSessionOrder)
+        : undefined,
+    [sessionSortMode, manualSessionOrder]
+  )
 
   const sortedActive = useMemo(
     () =>
       sortSessions(sessions, {
         mode: sessionSortMode,
         direction: sessionSortDirection,
-        manualOrder: manualSessionOrder,
+        manualOrder: manualIdOrder,
       }),
-    [sessions, sessionSortMode, sessionSortDirection, manualSessionOrder]
+    [sessions, sessionSortMode, sessionSortDirection, manualIdOrder]
   )
 
   // Don't add exiting sessions back to the list - let AnimatePresence handle
@@ -328,6 +374,35 @@ export default function SessionList({
     },
     [projectFilters, hostFilters]
   )
+
+  // Session groups apply only in manual sort mode: status/created sorts and
+  // a group-free manual order render through the original flat list path,
+  // byte-for-byte as before. Once at least one group exists, the sidebar
+  // switches to collapsible named sections (SessionGroupSections).
+  const manualGroupsExist = useMemo(
+    () =>
+      sessionSortMode === 'manual' &&
+      manualSessionOrder.groups.length > 0,
+    [sessionSortMode, manualSessionOrder]
+  )
+
+  // While dragging, the grouped view renders from the state snapshot
+  // captured at drag start — same freeze rule as the flat list's row-order
+  // snapshot.
+  const stateForRender = dragStateSnapshot ?? manualSessionOrder
+
+  // The visible sequence in order sequence: session rows and group headers
+  // as siblings, rendered exactly where their keys sit in `order`, with
+  // member rows nested under their header.
+  const groupedItems = useMemo(() => {
+    if (!manualGroupsExist) return null
+    const ordered = sortSessions(filteredSessions, {
+      mode: 'manual',
+      direction: sessionSortDirection,
+      manualOrder: flatManualSessionOrder(stateForRender),
+    })
+    return buildSequence(stateForRender, ordered, getSessionOrderKey)
+  }, [manualGroupsExist, stateForRender, filteredSessions, sessionSortDirection])
 
   // Track sessions that became visible due to filter changes (for entry animation)
   const prevFilteredIdsRef = useRef<Set<string>>(new Set(filteredSessions.map((s) => s.id)))
@@ -454,9 +529,10 @@ export default function SessionList({
     (event: DragStartEvent) => {
       setActiveId(event.active.id as string)
       setDragOrderSnapshot(filteredSessions.map((s) => s.id))
+      setDragStateSnapshot(manualSessionOrder)
       lastNonActiveOverIdRef.current = null
     },
-    [filteredSessions]
+    [filteredSessions, manualSessionOrder]
   )
 
   const handleDragOver = useCallback((event: DragOverEvent) => {
@@ -465,7 +541,11 @@ export default function SessionList({
     // closestCenter reports the dragged row as `over` when the pointer sits
     // over its rect. Remember the last real target row so a drop on that
     // frame still commits to the slot the displaced rows were showing.
-    if (id && id !== event.active.id) {
+    // Manual drop-target ids (headers, slots) are excluded: releasing over
+    // the dragged row's own rect must fall back to a row, never re-commit
+    // against a header the pointer merely passed over (that would change
+    // group membership for a drop-in-place gesture).
+    if (id && id !== event.active.id && !isManualDropTargetId(id)) {
       lastNonActiveOverIdRef.current = id
     }
   }, [])
@@ -476,6 +556,8 @@ export default function SessionList({
       setActiveId(null)
       setOverId(null)
       setDragOrderSnapshot(null)
+      const stateSnapshot = dragStateSnapshot
+      setDragStateSnapshot(null)
 
       const overId =
         over && over.id !== active.id
@@ -485,6 +567,175 @@ export default function SessionList({
             : null
       lastNonActiveOverIdRef.current = null
       if (!overId) {
+        return
+      }
+
+      // Every grouped commit below relocates rows across chunks — bump the
+      // remount epoch alongside the state write. A no-op (the operation
+      // returned the snapshot unchanged — e.g. dropping a session on its
+      // own group's header when it is already the last member) skips the
+      // bump: re-keying every row presence twice per no-op drop would
+      // remount the whole list for nothing.
+      const commitGroupedOrder = (next: ManualSessionOrder) => {
+        if (next === stateSnapshot) return
+        setManualSessionOrder(next)
+        setSuppressEpoch(++suppressSeqRef.current)
+        if (suppressRowExitsTimerRef.current) clearTimeout(suppressRowExitsTimerRef.current)
+        suppressRowExitsTimerRef.current = setTimeout(
+          () => setSuppressEpoch(0),
+          EXIT_DURATION + 50
+        )
+      }
+
+      // Row id → manual order key (an agent conversation id when present),
+      // passing this module's slot ids through untouched.
+      const orderKeyOf = (rowId: string): string => {
+        if (isManualDropTargetId(rowId)) return rowId
+        const session = sortedSessions.find((s) => s.id === rowId)
+        return session ? getSessionOrderKey(session) : rowId
+      }
+
+      // Group-header drag: reorder the group's id within `order` — display
+      // position only, membership is never touched (the reverse is true for
+      // session drags below — the kinds are branched on active.data, never
+      // inferred from the target). Over a session row, a member row anchors
+      // at its group's id (members render nested, so the group entry is the
+      // finest position); standard sortable direction — dragging down past
+      // the target inserts after it, dragging up inserts before it —
+      // computed against the frozen snapshot and the logical (unreversed)
+      // sequence, the same lookup the flat list performs, so the bottom
+      // anchor needs no translation.
+      if (active.data?.current?.kind === 'group-header') {
+        const groupId = groupHeaderGroupId(active.id as string)
+        if (!stateSnapshot || !groupId) {
+          return
+        }
+        const order = stateSnapshot.order
+        let targetKey: string | null = null
+        let placeAfter = false
+        const targetGroupId = groupHeaderGroupId(overId)
+        if (overId === UNGROUPED_EMPTY_DROP_ID) {
+          targetKey = null
+        } else if (targetGroupId) {
+          if (targetGroupId === groupId) {
+            return
+          }
+          targetKey = targetGroupId
+          const fromIndex = order.indexOf(groupId)
+          const toIndex = order.indexOf(targetGroupId)
+          placeAfter = fromIndex !== -1 && toIndex !== -1 && fromIndex < toIndex
+        } else {
+          const slotGroupId = groupEmptyGroupId(overId)
+          if (slotGroupId) {
+            // The slot renders at the end of that group's member block.
+            if (slotGroupId === groupId) {
+              return
+            }
+            targetKey = slotGroupId
+            const fromIndex = order.indexOf(groupId)
+            const toIndex = order.indexOf(slotGroupId)
+            placeAfter = fromIndex !== -1 && toIndex !== -1 && fromIndex < toIndex
+          } else {
+            // A session row: a member of the dragged group is already
+            // covered by it; a member of another group anchors at that
+            // group's id; an ungrouped row anchors at its own key.
+            const key = orderKeyOf(overId)
+            const owning = groupOf(stateSnapshot, key)
+            if (owning && owning.id === groupId) {
+              return
+            }
+            targetKey = owning ? owning.id : key
+            const logicalIds = (groupedItems ?? []).flatMap((item) =>
+              item.kind === 'session'
+                ? [item.session.id]
+                : item.kind === 'group-header'
+                  ? [groupHeaderDropId(item.groupId)]
+                  : []
+            )
+            const fromIndex = logicalIds.indexOf(active.id as string)
+            const toIndex = logicalIds.indexOf(overId)
+            placeAfter = fromIndex !== -1 && toIndex !== -1 && fromIndex < toIndex
+          }
+        }
+        const nextOrder = moveHeaderToIndex(order, groupId, targetKey, placeAfter)
+        if (nextOrder !== order) {
+          commitGroupedOrder({ ...stateSnapshot, order: nextOrder })
+        }
+        return
+      }
+
+      // Grouped manual mode: resolve the drop against the frozen snapshot —
+      // the state the user actually saw — and commit the move there.
+      // Membership changes only when a session joins or leaves a group by
+      // dropping into or out of one; reorders stay inside their region.
+      if (stateSnapshot && manualGroupsExist) {
+        const activeSession = sortedSessions.find((s) => s.id === active.id)
+        const activeKey = activeSession
+          ? getSessionOrderKey(activeSession)
+          : (active.id as string)
+        const decision = resolveManualDrop(stateSnapshot, orderKeyOf(overId))
+        if (!decision) {
+          return
+        }
+        // Match the drop indicator's direction: compare the rows' positions
+        // in the rendered (frozen) logical sequence — order sequence, with
+        // sessions new to the state after every entry.
+        const renderedIds = (groupedItems ?? []).flatMap((item) =>
+          item.kind === 'session' ? [item.session.id] : []
+        )
+        const renderedActive = renderedIds.indexOf(active.id as string)
+        const renderedOver = decision.kind === 'row' ? renderedIds.indexOf(overId) : -1
+        const placeAfter = renderedActive !== -1 && renderedOver !== -1 && renderedActive < renderedOver
+        const activeGroup = groupOf(stateSnapshot, activeKey)
+
+        switch (decision.kind) {
+          case 'header':
+          case 'group-slot': {
+            if (decision.groupId === null) return
+            commitGroupedOrder(addSessionToGroup(stateSnapshot, activeKey, decision.groupId))
+            return
+          }
+          case 'ungrouped-slot': {
+            commitGroupedOrder(
+              activeGroup
+                ? removeSessionFromGroup(stateSnapshot, activeKey)
+                : moveUngroupedSession(stateSnapshot, activeKey, null, false)
+            )
+            return
+          }
+          case 'row': {
+            if (decision.groupId !== null && decision.targetKey !== null) {
+              if (activeGroup?.id === decision.groupId) {
+                // Reorder inside its own group.
+                commitGroupedOrder(
+                  moveSessionWithinGroup(
+                    stateSnapshot,
+                    activeKey,
+                    decision.targetKey,
+                    placeAfter
+                  )
+                )
+              } else {
+                // Join another group at the target member's slot.
+                commitGroupedOrder(
+                  addSessionToGroup(stateSnapshot, activeKey, decision.groupId, {
+                    targetMemberKey: decision.targetKey,
+                    placeAfter,
+                  })
+                )
+              }
+              return
+            }
+            // An ungrouped row: reorder among ungrouped rows; a session
+            // still in a group leaves it first.
+            if (decision.targetKey !== null) {
+              commitGroupedOrder(
+                moveUngroupedSession(stateSnapshot, activeKey, decision.targetKey, placeAfter)
+              )
+            }
+            return
+          }
+        }
         return
       }
 
@@ -513,14 +764,35 @@ export default function SessionList({
         return nextId
       })
 
-      // Switch to manual mode and update order
+      // Switch to manual mode and update the order. This branch runs only
+      // when the grouped path did not — either group-free manual mode, or a
+      // status/created sort that still has groups. Existing member keys are
+      // filtered out of the flat sequence (they render nested under their
+      // group) and the groups themselves are preserved untouched — including
+      // their position entries: the flat sequence is session keys only, so
+      // any group id it dropped is re-appended (mirroring the sync-boundary
+      // migration's repair) or the grouped renderer would render no header
+      // for it and every member session would vanish from the sidebar.
       if (sessionSortMode !== 'manual') {
         setSessionSortMode('manual')
       }
-      setManualSessionOrder(newOrder)
+      const memberKeys = new Set(manualSessionOrder.groups.flatMap((group) => group.members))
+      const presentIds = new Set(newOrder)
+      const missingGroupIds = manualSessionOrder.groups
+        .map((group) => group.id)
+        .filter((id) => !presentIds.has(id))
+      setManualSessionOrder({
+        version: 2,
+        order: [...newOrder.filter((id) => !memberKeys.has(id)), ...missingGroupIds],
+        groups: manualSessionOrder.groups,
+      })
     },
     [
+      dragStateSnapshot,
       displaySessions,
+      groupedItems,
+      manualGroupsExist,
+      manualSessionOrder,
       sortedSessions,
       sessionSortMode,
       setSessionSortMode,
@@ -532,17 +804,62 @@ export default function SessionList({
     setActiveId(null)
     setOverId(null)
     setDragOrderSnapshot(null)
+    setDragStateSnapshot(null)
     lastNonActiveOverIdRef.current = null
   }, [])
+
+  const handleCreateGroup = useCallback(() => {
+    const next = createGroup(manualSessionOrder, 'New group')
+    setManualSessionOrder(next)
+    if (next === manualSessionOrder) {
+      // Group cap reached: nothing was created, so don't scroll.
+      return
+    }
+    // New groups render at the end of the order, below every session
+    // card — on long boards the click otherwise looks like a no-op. Bring the
+    // fresh header into view. Under the bottom anchor the whole sequence
+    // renders in reverse, so the logical-last group is DOM-first.
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        const headers = document.querySelectorAll('[data-testid="session-group-header"]')
+        const target = isBottom ? headers[0] : headers[headers.length - 1]
+        target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      })
+    }
+  }, [manualSessionOrder, setManualSessionOrder, isBottom])
+
+  const handleToggleGroup = useCallback((groupId: string) => {
+    setManualSessionOrder(toggleGroupCollapsed(manualSessionOrder, groupId))
+  }, [manualSessionOrder, setManualSessionOrder])
+
+  const handleRenameGroup = useCallback((groupId: string, label: string) => {
+    setManualSessionOrder(renameGroup(manualSessionOrder, groupId, label))
+  }, [manualSessionOrder, setManualSessionOrder])
+
+  const handleDeleteGroup = useCallback((groupId: string) => {
+    setManualSessionOrder(deleteGroup(manualSessionOrder, groupId))
+  }, [manualSessionOrder, setManualSessionOrder])
+
+  // Sessions to animate in, from either a real arrival or a filter change
+  // revealing them; the grouped sections share this with the flat list.
+  const animatedNewIds = useMemo(
+    () => new Set([...newlyActiveIds, ...newlyFilteredInIds]),
+    [newlyActiveIds, newlyFilteredInIds]
+  )
 
   useEffect(() => {
     if (!activeId && !overId) return
     const currentIds = new Set(filteredSessions.map((s) => s.id))
-    if (activeId && !currentIds.has(activeId)) {
+    // Manual drop-target ids (group headers, empty slots) are never session
+    // ids: exempt them or this cleanup would null the header drag's active
+    // state one frame in — re-enabling mid-gesture scroll-to-selection and
+    // new-row bounce, and dead-poing the over state on every header/slot
+    // hover.
+    if (activeId && !isManualDropTargetId(activeId) && !currentIds.has(activeId)) {
       setActiveId(null)
       setDragOrderSnapshot(null)
     }
-    if (overId && !currentIds.has(overId)) {
+    if (overId && !isManualDropTargetId(overId) && !currentIds.has(overId)) {
       setOverId(null)
     }
   }, [filteredSessions, activeId, overId])
@@ -602,6 +919,17 @@ export default function SessionList({
       <div className="flex items-center justify-between px-3 py-2 text-xs font-medium uppercase tracking-wider text-muted">
         <span>Active</span>
         <div className="flex items-center gap-2">
+          {sessionSortMode === 'manual' && (
+            <button
+              type="button"
+              onClick={handleCreateGroup}
+              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium normal-case tracking-normal text-accent hover:bg-hover"
+              title="New session group"
+            >
+              <PlusIcon width={ICON_SIZE.default} height={ICON_SIZE.default} />
+              Group
+            </button>
+          )}
           {filteredSessions.length === 0 && onNewSession && (
             <button
               type="button"
@@ -623,7 +951,44 @@ export default function SessionList({
           </motion.span>
         </div>
       </div>
-      {filteredSessions.length > 0 && (
+      {groupedItems && (
+        <SessionGroupSections
+          anchor={anchor}
+          items={groupedItems}
+          prefersReducedMotion={prefersReducedMotion}
+          useSafariLayoutFallback={useSafariLayoutFallback}
+          exitDuration={EXIT_DURATION}
+          newIds={animatedNewIds}
+          suppressEpoch={suppressEpoch}
+          selectedSessionId={selectedSessionId}
+          editingSessionId={editingSessionId}
+          sensors={sensors}
+          activeId={activeId}
+          overId={overId}
+          lastNonActiveOverIdRef={lastNonActiveOverIdRef}
+          remoteAllowControl={remoteAllowControl}
+          coarsePointer={coarsePointer}
+          showSessionIdPrefix={showSessionIdPrefix}
+          showProjectName={showProjectName}
+          showLastUserMessage={showLastUserMessage}
+          showHostInfo={showHostInfo}
+          onSelect={onSelect}
+          onStartEdit={setEditingSessionId}
+          onCancelEdit={() => setEditingSessionId(null)}
+          onRename={handleRename}
+          onHibernate={onHibernate}
+          onKill={onKill}
+          onDuplicate={onDuplicate}
+          onToggleGroup={handleToggleGroup}
+          onRenameGroup={handleRenameGroup}
+          onDeleteGroup={handleDeleteGroup}
+          onDragStart={handleDragStart}
+          onDragOver={handleDragOver}
+          onDragEnd={handleDragEnd}
+          onDragCancel={handleDragCancel}
+        />
+      )}
+      {!groupedItems && filteredSessions.length > 0 && (
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
@@ -644,15 +1009,9 @@ export default function SessionList({
                 {visualSessions.map((session, index) => {
                   const isTrulyNew = newlyActiveIds.has(session.id)
                   const isFilteredIn = newlyFilteredInIds.has(session.id)
-                  const isRemote = session.remote === true
-                  const isManaged = session.source === 'managed'
-                  const canControl = !isRemote || (remoteAllowControl && isManaged)
-                  const canHibernate = Boolean(
-                    onHibernate &&
-                    !isRemote &&
-                    isManaged &&
-                    session.agentSessionId?.trim()
-                  )
+                  const flags = sessionControlFlags(session, remoteAllowControl)
+                  const canControl = flags.canControl
+                  const canHibernate = Boolean(onHibernate && flags.canHibernate)
                   // Drop indicator position, from on-screen (visual) indices
                   const activeIndex = activeId
                     ? visualSessions.findIndex((s) => s.id === activeId)
@@ -788,576 +1147,6 @@ export default function SessionList({
         />
       )}
     </aside>
-  )
-}
-
-interface SortableSessionItemProps {
-  session: Session
-  isNew: boolean
-  exitDuration: number
-  prefersReducedMotion: boolean | null
-  useSafariLayoutFallback: boolean
-  isSelected: boolean
-  isEditing: boolean
-  showSessionIdPrefix: boolean
-  showProjectName: boolean
-  showLastUserMessage: boolean
-  showHostInfo: boolean
-  dropIndicator: 'above' | 'below' | null
-  /** Coarse pointers only: drag activates from the card's handle so the row
-   * body keeps native panning (dnd-kit listeners move onto the handle). */
-  dragViaHandle: boolean
-  onSelect: () => void
-  onStartEdit?: () => void
-  onCancelEdit: () => void
-  onRename: (newName: string) => void
-  onHibernate?: () => void
-  onKill?: () => void
-  onDuplicate?: () => void
-}
-
-const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>(function SortableSessionItem({
-  session,
-  isNew,
-  exitDuration,
-  prefersReducedMotion,
-  useSafariLayoutFallback,
-  isSelected,
-  isEditing,
-  showSessionIdPrefix,
-  showProjectName,
-  showLastUserMessage,
-  showHostInfo,
-  dropIndicator,
-  dragViaHandle,
-  onSelect,
-  onStartEdit,
-  onCancelEdit,
-  onRename,
-  onHibernate,
-  onKill,
-  onDuplicate,
-}, ref) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({
-    id: session.id,
-    animateLayoutChanges: ({ isSorting, wasDragging }) => isSorting || wasDragging,
-  })
-
-
-  // Pin the drag transform to the vertical axis: a horizontally-tracking card
-  // extends the scroller's scrollable overflow, which lets wheel flicks and
-  // dnd-kit's edge auto-scroll drag the whole list sideways off the panel.
-  const dndTransform = CSS.Transform.toString(
-    transform ? { ...transform, x: 0 } : transform
-  )
-  const shouldApplyStyleTransform = Boolean(prefersReducedMotion && dndTransform)
-  const style = {
-    ...(shouldApplyStyleTransform ? { transform: dndTransform } : {}),
-    // dnd-kit's transition only applies while sorting (or during the drop
-    // settle) — the dragged node gets undefined so it tracks the pointer 1:1.
-    // Without it, displaced siblings teleport instead of easing out of the way.
-    ...(transition && !prefersReducedMotion ? { transition } : {}),
-    zIndex: isDragging ? 10 : undefined,
-    opacity: isDragging ? 0.9 : undefined,
-  }
-
-  const setRefs = useCallback(
-    (node: HTMLDivElement | null) => {
-      setNodeRef(node)
-      if (typeof ref === 'function') {
-        ref(node)
-      } else if (ref) {
-        ref.current = node
-      }
-    },
-    [setNodeRef, ref],
-  )
-
-  return (
-    // Deliberately no framer `layout` prop: animated resorts slide rows through
-    // each other, overlapping two sessions' text mid-flight (#159). Rows snap to
-    // their new position; drag previews still animate via the dnd-kit transform.
-    <motion.div
-      ref={setRefs}
-      data-session-id={session.id}
-      style={{ ...style, overflow: 'hidden' }}
-      className="relative"
-      transformTemplate={(_, generatedTransform) =>
-        composeSortableTransform({
-          useSafariLayoutFallback,
-          isDragging,
-          dndTransform,
-          generatedTransform,
-        })
-      }
-      initial={
-        prefersReducedMotion || !isNew
-          ? false
-          : useSafariLayoutFallback
-            ? { opacity: 0 }
-            : { opacity: 0, scale: 0.97 }
-      }
-      // height: 'auto' is load-bearing, not cosmetic. A session that re-enters
-      // mid exit-collapse (kill rollback, flaky snapshot) cancels the exit; the
-      // animate target then decides what happens to the half-collapsed inline
-      // height. Without a height target, motion settles it as a fixed px and
-      // overflow:hidden clips any later content growth (e.g. a last-user
-      // message arriving on the next poll) mid-glyph.
-      animate={
-        prefersReducedMotion
-          ? { opacity: 1 }
-          : isNew
-            ? useSafariLayoutFallback
-              ? { opacity: 1, height: 'auto' }
-              : { opacity: 1, scale: [1.02, 0.99, 1], height: 'auto' }
-            : { opacity: 1, scale: 1, height: 'auto' }
-      }
-      exit={prefersReducedMotion
-        ? { opacity: 0 }
-        : useSafariLayoutFallback
-          ? { opacity: 0, height: 0 }
-          : { opacity: 0, height: 0, scale: 0.97 }}
-      transition={
-        prefersReducedMotion
-          ? { duration: 0 }
-          : useSafariLayoutFallback
-            ? {
-              opacity: { duration: exitDuration / 1000 },
-              height: { duration: exitDuration / 1000, ease: 'easeOut' },
-            }
-            : {
-              opacity: { duration: exitDuration / 1000 },
-              scale: { duration: exitDuration / 1000, ease: [0.34, 1.56, 0.64, 1] },
-              height: { duration: exitDuration / 1000, ease: 'easeOut' },
-            }
-      }
-      {...attributes}
-      {...(dragViaHandle ? {} : listeners)}
-    >
-      {/* Drop indicator line */}
-      {dropIndicator === 'above' && (
-        <div className="absolute -top-px left-3 right-3 h-0.5 border-t-2 border-dashed border-accent" />
-      )}
-      <SessionRow
-        session={session}
-        isSelected={isSelected}
-        isEditing={isEditing}
-        showSessionIdPrefix={showSessionIdPrefix}
-        showProjectName={showProjectName}
-        showLastUserMessage={showLastUserMessage}
-        showHostInfo={showHostInfo}
-        isDragging={isDragging}
-        dragHandleListeners={dragViaHandle ? listeners : undefined}
-        onSelect={onSelect}
-        onStartEdit={onStartEdit}
-        onCancelEdit={onCancelEdit}
-        onRename={onRename}
-        onHibernate={onHibernate}
-        onKill={onKill}
-        onDuplicate={onDuplicate}
-      />
-      {dropIndicator === 'below' && (
-        <div className="absolute -bottom-px left-3 right-3 h-0.5 border-t-2 border-dashed border-accent" />
-      )}
-    </motion.div>
-  )
-})
-
-SortableSessionItem.displayName = 'SortableSessionItem'
-
-interface SessionRowProps {
-  session: Session
-  isSelected: boolean
-  isEditing: boolean
-  showSessionIdPrefix: boolean
-  showProjectName: boolean
-  showLastUserMessage: boolean
-  showHostInfo: boolean
-  isDragging?: boolean
-  /** Present only on coarse pointers: the dnd-kit activator listeners move off
-   * the card body onto the drag handle so the row can still pan natively. */
-  dragHandleListeners?: NonNullable<ReturnType<typeof useSortable>['listeners']>
-  onSelect: () => void
-  onStartEdit?: () => void
-  onCancelEdit: () => void
-  onRename: (newName: string) => void
-  onHibernate?: () => void
-  onKill?: () => void
-  onDuplicate?: () => void
-}
-
-function SessionRow({
-  session,
-  isSelected,
-  isEditing,
-  showSessionIdPrefix,
-  showProjectName,
-  showLastUserMessage,
-  showHostInfo,
-  isDragging = false,
-  dragHandleListeners,
-  onSelect,
-  onStartEdit,
-  onCancelEdit,
-  onRename,
-  onHibernate,
-  onKill,
-  onDuplicate,
-}: SessionRowProps) {
-  const shortcutModifier = useSettingsStore((state) => state.shortcutModifier)
-  const modDisplay = getModifierDisplay(getEffectiveModifier(shortcutModifier))
-  const lastActivity = formatRelativeTime(session.lastActivity)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const contextMenuRef = useRef<HTMLDivElement>(null)
-  const displayName =
-    session.agentSessionName?.trim() ||
-    session.name?.trim() ||
-    session.id
-  const [editValue, setEditValue] = useState(displayName)
-  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
-  const contextMenuPosition = useMenuViewportFit(contextMenuRef, contextMenu)
-  const directoryLeaf = getPathLeaf(session.projectPath)
-  const hostLabel = session.host?.trim()
-  const needsInput = session.status === 'permission'
-  const agentSessionId = session.agentSessionId?.trim()
-  const sessionIdPrefix =
-    showSessionIdPrefix && agentSessionId
-      ? getSessionIdShort(agentSessionId)
-      : ''
-  const showDirectory = showProjectName && Boolean(directoryLeaf)
-  const showHostBadge = showHostInfo && Boolean(hostLabel)
-  const showMessage = showLastUserMessage && Boolean(session.lastUserMessage)
-
-  // Track previous status for transition animation
-  const prevStatusRef = useRef<Session['status']>(session.status)
-  const [isPulsingComplete, setIsPulsingComplete] = useState(false)
-
-  useEffect(() => {
-    const prevStatus = prevStatusRef.current
-    const currentStatus = session.status
-
-    // Detect transition from working → waiting (not permission, which needs immediate attention)
-    if (prevStatus === 'working' && currentStatus === 'waiting') {
-      setIsPulsingComplete(true)
-      // Don't update ref yet - will update when animation ends
-    } else {
-      prevStatusRef.current = currentStatus
-    }
-  }, [session.status])
-
-  const handlePulseAnimationEnd = () => {
-    setIsPulsingComplete(false)
-    prevStatusRef.current = session.status
-  }
-
-  useEffect(() => {
-    if (isEditing && inputRef.current) {
-      inputRef.current.focus()
-      inputRef.current.select()
-    }
-  }, [isEditing])
-
-  useEffect(() => {
-    setEditValue(displayName)
-  }, [displayName])
-
-  const handleSubmit = () => {
-    const trimmed = editValue.trim()
-    if (trimmed && trimmed !== displayName) {
-      onRename(trimmed)
-    } else {
-      onCancelEdit()
-    }
-  }
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      handleSubmit()
-    } else if (e.key === 'Escape') {
-      e.preventDefault()
-      setEditValue(displayName)
-      onCancelEdit()
-    }
-  }
-
-  const touchStartPos = useRef<{ x: number; y: number } | null>(null)
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (isDragging) return
-    // A touch on the drag handle starts a dnd-kit drag — don't also arm the
-    // long-press context menu under the same gesture.
-    const touchTarget = e.target as HTMLElement | null
-    if (
-      typeof touchTarget?.closest === 'function' &&
-      touchTarget.closest('[data-testid="drag-handle"]')
-    )
-      return
-    const touch = e.touches[0]
-    touchStartPos.current = { x: touch.clientX, y: touch.clientY }
-    longPressTimer.current = setTimeout(() => {
-      if (touchStartPos.current) {
-        setContextMenu(touchStartPos.current)
-      }
-    }, 500)
-  }
-
-  const handleTouchEnd = () => {
-    if (longPressTimer.current) {
-      clearTimeout(longPressTimer.current)
-      longPressTimer.current = null
-    }
-  }
-
-  // Close context menu on click outside or escape
-  useEffect(() => {
-    if (!contextMenu) return
-
-    const handleClickOutside = (e: MouseEvent | TouchEvent) => {
-      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
-        setContextMenu(null)
-      }
-    }
-
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setContextMenu(null)
-      }
-    }
-
-    document.addEventListener('mousedown', handleClickOutside)
-    document.addEventListener('touchstart', handleClickOutside)
-    document.addEventListener('keydown', handleEscape)
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside)
-      document.removeEventListener('touchstart', handleClickOutside)
-      document.removeEventListener('keydown', handleEscape)
-    }
-  }, [contextMenu])
-
-  const handleContextMenu = (e: React.MouseEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setContextMenu({ x: e.clientX, y: e.clientY })
-  }
-
-  return (
-    <div
-      className={`session-row group cursor-pointer select-none pl-1 pr-3 py-2 ${MOBILE_ROW_TARGET_CLASS} ${isSelected ? 'selected' : ''} ${isDragging ? 'cursor-grabbing shadow-lg ring-1 ring-accent/30 bg-elevated' : 'cursor-grab'}`}
-      role="button"
-      aria-pressed={isSelected}
-      tabIndex={0}
-      data-testid="session-card"
-      data-session-id={session.id}
-      onClick={isDragging ? undefined : onSelect}
-      onKeyDown={(e) => {
-        // Only the card's own keys select it. Keys aimed at nested controls
-        // (PR chips, the "+N" strip and its portaled chips, the rename
-        // input) bubble here too; selecting on them would start a terminal
-        // attach whose focusAfterAttach then yanks focus out of that control.
-        if (e.target !== e.currentTarget) return
-        if (e.key === 'Enter' || e.key === ' ') onSelect()
-      }}
-      onContextMenu={handleContextMenu}
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
-      onTouchCancel={handleTouchEnd}
-    >
-      <SessionActivity
-        session={session}
-        statusClassName={needsInput
-          ? `ml-1 flex shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 ${statusPillClass[session.status]} pulse-approval`
-          : `ml-1 shrink-0 rounded-full px-1.5 py-0.5 text-right text-xs tabular-nums ${statusPillClass[session.status]}${isPulsingComplete ? ' pulse-complete' : ''}`}
-        onAnimationEnd={handlePulseAnimationEnd}
-        statusContent={needsInput
-          ? <HandIcon width={ICON_SIZE.pill} height={ICON_SIZE.pill} aria-label="Needs input" />
-          : lastActivity}
-      >
-        {(counter, status) => (
-          <div className="flex items-start gap-[6px] pl-0.5">
-            <div data-testid="session-agent-column" className={`flex w-[28px] shrink-0 flex-col items-center gap-1 pt-[3px] ${session.activity?.total ? 'min-h-[44px]' : ''}`}>
-              {dragHandleListeners ? (
-                // On coarse pointers the icon doubles as the drag handle.
-                // touch-action:none keeps the browser from claiming the pan for
-                // scrolling, which would pointercancel the drag at activation;
-                // the padding widens the hit target without growing the icon.
-                <span
-                  {...dragHandleListeners}
-                  data-testid="drag-handle"
-                  aria-label="Drag to reorder"
-                  style={{ touchAction: 'none' }}
-                  className="-my-1 -ml-1 flex items-center py-1 pl-1 cursor-grab"
-                >
-                  <AgentIcon
-                    agentType={session.agentType}
-                    command={session.command}
-                    className="h-3.5 w-3.5 shrink-0 text-muted"
-                  />
-                </span>
-              ) : (
-                <AgentIcon
-                  agentType={session.agentType}
-                  command={session.command}
-                  className="h-3.5 w-3.5 shrink-0 text-muted"
-                />
-              )}
-              {counter}
-            </div>
-            <div className="session-details flex min-w-0 flex-1 flex-col gap-0.5">
-              <div className="flex items-center gap-2">
-                {isEditing ? (
-                  <input
-                    ref={inputRef}
-                    type="text"
-                    value={editValue}
-                    onChange={(e) => setEditValue(e.target.value)}
-                    onBlur={handleSubmit}
-                    onKeyDown={handleKeyDown}
-                    onClick={(e) => e.stopPropagation()}
-                    // Without this, dragging to select text inside the input arms
-                    // the row's dnd-kit PointerSensor on the wrapper.
-                    onPointerDown={(e) => e.stopPropagation()}
-                    className="min-w-0 flex-1 rounded border border-border bg-surface px-1.5 py-0.5 text-sm font-medium text-primary outline-none focus:border-accent"
-                  />
-                ) : (
-                  <span className="session-name min-w-0 flex-1 truncate text-primary">
-                    {displayName}
-                  </span>
-                )}
-                {sessionIdPrefix && (
-                  <span
-                    className="shrink-0 text-[11px] font-mono text-muted"
-                    title={agentSessionId}
-                  >
-                    {sessionIdPrefix}
-                  </span>
-                )}
-                {status}
-              </div>
-              {/* Project metadata and preview occupy their own stable lines. */}
-              {(showDirectory || showHostBadge) && (
-                <div className="session-metadata">
-                  {showHostBadge && <HostBadge name={hostLabel!} />}
-                  {showDirectory && (
-                    <ProjectBadge name={directoryLeaf!} fullPath={session.projectPath} />
-                  )}
-                </div>
-              )}
-              {showMessage && (
-                <span className="session-preview">
-                  {session.lastUserMessage!.length > 200
-                    ? session.lastUserMessage!.slice(0, 200) + '…'
-                    : session.lastUserMessage}
-                </span>
-              )}
-
-              {/* PR context stays below the preview. */}
-              {session.prs && session.prs.length > 0 && (
-                <PrChips prs={session.prs} className="font-mono" />
-              )}
-            </div>
-          </div>
-        )}
-      </SessionActivity>
-
-      {/* Context menu */}
-      {contextMenu && (
-        <div
-          ref={contextMenuRef}
-          className="fixed z-50 min-w-[160px] rounded-md border border-border bg-elevated shadow-lg py-1"
-          style={contextMenuPosition ?? undefined}
-          role="menu"
-        >
-          {onStartEdit && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                setContextMenu(null)
-                onStartEdit()
-              }}
-              className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary flex items-center gap-2"
-              role="menuitem"
-            >
-              <Edit05Icon width={ICON_SIZE.default} height={ICON_SIZE.default} />
-              Rename
-            </button>
-          )}
-          {onDuplicate && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                setContextMenu(null)
-                onDuplicate()
-              }}
-              className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary flex items-center gap-2"
-              role="menuitem"
-              title="Create a copy in a new tmux window"
-            >
-              <Copy01Icon width={ICON_SIZE.default} height={ICON_SIZE.default} />
-              Duplicate
-            </button>
-          )}
-          {onHibernate && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                setContextMenu(null)
-                onHibernate()
-              }}
-              className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary flex items-center gap-2"
-              role="menuitem"
-              title="Close the live window and keep this session ready to wake"
-            >
-              <Moon01Icon width={ICON_SIZE.default} height={ICON_SIZE.default} />
-              Hibernate
-            </button>
-          )}
-          {session.logFilePath && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                setContextMenu(null)
-                if (session.logFilePath) {
-                  copyText(session.logFilePath)
-                }
-              }}
-              className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary flex items-center gap-2"
-              role="menuitem"
-              title={session.logFilePath}
-            >
-              <File06Icon width={ICON_SIZE.default} height={ICON_SIZE.default} />
-              Copy Log Path
-            </button>
-          )}
-          {onKill && (
-            <>
-              <div className="my-1 border-t border-border" />
-              <button
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setContextMenu(null)
-                  onKill()
-                }}
-                className="w-full px-3 py-2 text-left text-sm text-danger hover:bg-danger/10 flex items-center gap-2"
-                role="menuitem"
-              >
-                <XCloseIcon width={ICON_SIZE.default} height={ICON_SIZE.default} />
-                Kill Session
-                {isSelected && <kbd className="ml-auto pl-3 text-xs font-mono">{modDisplay}X</kbd>}
-              </button>
-            </>
-          )}
-        </div>
-      )}
-    </div>
   )
 }
 

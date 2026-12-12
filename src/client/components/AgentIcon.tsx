@@ -8,6 +8,10 @@ import type { AgentType } from '@shared/types'
 interface AgentIconProps {
   agentType?: AgentType
   command?: string
+  /** Session name fallback: lets fork conventions like "- Kimi" suffixes pick
+   *  up a brand glyph for sessions that have no agentType/command (discovered
+   *  sessions with no detection adapter). */
+  sessionName?: string
   className?: string
 }
 
@@ -89,6 +93,21 @@ function GrokIcon({ className }: { className?: string }) {
   )
 }
 
+function KimiIcon({ className }: { className?: string }) {
+  // Kimi (Moonshot) glyph: a simple crescent moon opening to the right,
+  // drawn on a 24x24 grid to match the weight of the other brand marks.
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M16.5 3A9 9 0 0 0 16.5 21A11 11 0 0 1 16.5 3Z" />
+    </svg>
+  )
+}
+
 function AntigravityIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="10 12 92 92" fill="currentColor" className={className} aria-hidden="true">
@@ -132,11 +151,13 @@ const iconPrefixes: [string, IconComponent][] = [
   ['pi', PiIcon],
   ['devin', DevinIcon],
   ['grok', GrokIcon],
+  ['kimi', KimiIcon],
 ]
 
 export default function AgentIcon({
   agentType,
   command,
+  sessionName,
   className = '',
 }: AgentIconProps) {
   const key = (agentType || command?.split(' ')[0] || '').toLowerCase()
@@ -145,6 +166,13 @@ export default function AgentIcon({
     if (key.startsWith(prefix)) {
       return <Icon className={className} />
     }
+  }
+
+  // Session-name fallback: match 'kimi' on word/hyphen boundaries so the
+  // "- Kimi" naming convention (and a bare "kimi") picks up the glyph while
+  // names that merely contain the letters — "skimiver", "hakimi" — don't.
+  if (sessionName && /(^|[\s-])kimi($|[\s-])/i.test(sessionName)) {
+    return <KimiIcon className={className} />
   }
 
   return <TerminalIcon className={className} />

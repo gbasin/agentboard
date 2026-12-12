@@ -26,6 +26,7 @@ import {
   SYNCED_SETTINGS_KEYS,
   isSyncedSettingsKey,
   isValidSyncedSetting,
+  migrateManualSessionOrder,
   type SyncedSettings,
   type SyncedSettingsKey,
 } from '@shared/syncedSettings'
@@ -175,6 +176,13 @@ export function applySyncedSettings(settings: SyncedSettings): void {
       theme = value as Theme
     } else if (key === 'commandPresets' && settings.commandPresets) {
       settingsPatch[key] = includeBuiltInPresets(settings.commandPresets)
+    } else if (key === 'manualSessionOrder') {
+      // A server migrated from before groups (or an older browser) may still
+      // hold plain strings; the store only ever sees the tagged shape. A
+      // migrated value differing from the raw server value then pushes back
+      // on the next change, migrating the server value organically — the
+      // same flow the preset list's built-in completion uses.
+      settingsPatch[key] = migrateManualSessionOrder(value)
     } else {
       settingsPatch[key] = value
     }
