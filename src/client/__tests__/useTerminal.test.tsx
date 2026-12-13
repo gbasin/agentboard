@@ -695,11 +695,17 @@ describe('useTerminal', () => {
 
     terminal.selection = ''
 
+    // Wheel is for reading: wheel-up scrolls the local viewport only — no
+    // input forwarding, no copy-mode traffic (the onScrollChange flip is
+    // driven by the real scrollLines, which the mock only records).
+    sendCalls.length = 0
+    terminal.scrollLinesCalls.length = 0
     act(() => {
       terminal.emitWheel({ deltaY: -30 } as WheelEvent)
     })
 
-    expect(scrollStates).toContain(false)
+    expect(terminal.scrollLinesCalls).toEqual([-1])
+    expect(sendCalls).toEqual([])
 
     act(() => {
       renderer.update(
@@ -2021,7 +2027,7 @@ describe('useTerminal', () => {
     })
   })
 
-  test('appMouse=true after a scroll re-enables tracking and forwards mouse SGR onData', async () => {
+  test('copy-mode status re-enables tracking and forwards mouse SGR onData', async () => {
     globalAny.navigator = {
       userAgent: 'Chrome',
       platform: 'MacIntel',
@@ -2055,11 +2061,27 @@ describe('useTerminal', () => {
     const terminal = TerminalMock.instances[0]
     if (!terminal) throw new Error('Expected terminal instance')
 
+    // Wheel-up reads locally now: it scrolls the viewport and must not touch
+    // mouse tracking (the disable/re-enable dance belongs to copy mode).
     act(() => {
       terminal.emitWheel({ deltaY: -30, target: container } as unknown as WheelEvent)
     })
+    expect(terminal.scrollLinesCalls).toEqual([-1])
+    expect(terminal.writes).toEqual([])
+
+    // Copy mode engages via the server status, which disables mouse tracking
+    // so xterm.js does local selection instead of emitting mouse sequences.
+    act(() => {
+      listeners[0]?.({
+        type: 'tmux-copy-mode-status',
+        sessionId: 'session-1',
+        inCopyMode: true,
+        appMouse: false,
+      })
+    })
     expect(terminal.writes).toContain('\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l')
 
+    // Leaving copy mode with an app that owns the mouse re-enables tracking.
     act(() => {
       listeners[0]?.({
         type: 'tmux-copy-mode-status',
@@ -2463,7 +2485,7 @@ describe('useTerminal', () => {
     })
   })
 
-  test('appMouse=false keeps classic scroll-up copy-mode behavior', async () => {
+  test('appMouse=false wheel-up reads locally; wheel-down forwards only at the live bottom', async () => {
     globalAny.navigator = {
       userAgent: 'Chrome',
       platform: 'MacIntel',
@@ -2508,35 +2530,35 @@ describe('useTerminal', () => {
     })
     terminal.writes.length = 0
     sendCalls.length = 0
+    terminal.scrollLinesCalls.length = 0
 
+    // Wheel-up over a non-mouse app reads the local viewport: no SGR
+    // forwarding, no copy-mode banner, no status check, no tracking write.
     act(() => {
       terminal.emitWheel({ deltaY: -30, target: container } as unknown as WheelEvent)
     })
 
-    expect(sendCalls).toContainEqual({
-      type: 'terminal-input',
-      sessionId: 'session-1',
-      data: '\x1b[<64;12;1M',
-    })
-    expect(sendCalls).toContainEqual({
-      type: 'tmux-check-copy-mode',
-      sessionId: 'session-1',
-    })
-    expect(terminal.writes).toContain('\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l')
-
-    sendCalls.length = 0
-    act(() => {
-      listeners[0]?.({
-        type: 'tmux-copy-mode-status',
-        sessionId: 'session-1',
-        inCopyMode: false,
-        appMouse: false,
-        wheelBounds: null,
-      })
-      terminal.emitWheel({ deltaY: -30, target: container } as unknown as WheelEvent)
-    })
+    expect(terminal.scrollLinesCalls).toEqual([-1])
     expect(sendCalls).toEqual([])
-    expect(renderer.root.findByType('div').props['data-copy-mode']).toBe('false')
+    expect(terminal.writes).toEqual([])
+
+    // Caught up at the live bottom, wheel-down falls through to the app so
+    // mouse-using pagers keep working. The SGR targets a visible pane cell,
+    // and the fall-through still refreshes the copy-mode status once.
+    act(() => {
+      terminal.buffer.active.viewportY = 16 // 16 + 24 rows >= 40 length → at bottom
+      terminal.emitWheel({ deltaY: 30, clientX: 140, clientY: 35, target: container } as unknown as WheelEvent)
+    })
+
+    expect(sendCalls).toEqual([
+      {
+        type: 'terminal-input',
+        sessionId: 'session-1',
+        data: '\x1b[<65;12;1M',
+      },
+      { type: 'tmux-check-copy-mode', sessionId: 'session-1' },
+    ])
+    expect(terminal.scrollLinesCalls).toEqual([-1])
 
     act(() => {
       renderer.unmount()
@@ -2686,7 +2708,7 @@ describe('useTerminal', () => {
     })
   })
 
-  test('iOS swipe uses the visible pane and cancels momentum on session switch', async () => {
+  test('iOS swipe scrolls the visible pane locally and cancels momentum on session switch', async () => {
     globalAny.navigator = {
       userAgent: 'iPhone',
       platform: 'iPhone',
@@ -2736,6 +2758,9 @@ describe('useTerminal', () => {
     const cancelled: number[] = []
     globalAny.requestAnimationFrame = callback => scheduled.push(callback)
     globalAny.cancelAnimationFrame = id => { cancelled.push(id) }
+    const terminal = TerminalMock.instances[0]
+    if (!terminal) throw new Error('Expected terminal instance')
+    terminal.scrollLinesCalls.length = 0
     const start = { clientX: 120, clientY: 100 }
     const end = { clientX: 120, clientY: 140 }
     const handled = { preventDefault: () => {}, stopPropagation: () => {} }
@@ -2746,9 +2771,11 @@ describe('useTerminal', () => {
         dispatchEvent('touchmove', { touches: [end], ...handled })
         dispatchEvent('touchend', { changedTouches: [end], ...handled })
       })
-      expect(sendCalls).toContainEqual({
-        type: 'terminal-input', sessionId: terminalSession.id, data: '\x1b[<64;12;3M',
-      })
+      // The swipe reads: 40px at a 10px cell height crosses the 6-line
+      // threshold 6 times, scrolling the local viewport up — no SGR wheel
+      // is forwarded to the app anymore.
+      expect(terminal.scrollLinesCalls).toEqual([-6])
+      expect(sendCalls.some((call) => call.type === 'terminal-input')).toBe(false)
       expect(scheduled).toHaveLength(1)
       await act(async () => { renderer.update(<TerminalComponent {...props} session={nextSession} />) })
       expect(cancelled).toContain(1)

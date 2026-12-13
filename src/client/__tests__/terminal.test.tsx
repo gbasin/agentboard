@@ -411,8 +411,14 @@ describe('Terminal', () => {
       throw new Error('Expected terminal instance')
     }
 
+    // Wheel-up now scrolls the local viewport and never engages the banner;
+    // the exit button comes from the server-reported copy mode instead.
     act(() => {
-      terminalInstance.emitWheel({ deltaY: -30 } as WheelEvent)
+      terminalListener?.({
+        type: 'tmux-copy-mode-status',
+        sessionId: baseSession.id,
+        inCopyMode: true,
+      })
     })
 
     const scrollButton = renderer.root.findAllByType('button').find(
@@ -706,8 +712,13 @@ describe('Terminal', () => {
       throw new Error('Expected terminal instance')
     }
 
+    // The wheel only reads locally now; copy mode comes from the server.
     act(() => {
-      terminalInstance.emitWheel({ deltaY: -60 } as WheelEvent)
+      terminalListener?.({
+        type: 'tmux-copy-mode-status',
+        sessionId: baseSession.id,
+        inCopyMode: true,
+      })
     })
 
     const exitButton = renderer.root.findAllByProps({ 'aria-label': 'Exit copy mode' })[0]

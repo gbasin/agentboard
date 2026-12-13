@@ -642,11 +642,12 @@ export function useTerminal({
     const terminal = terminalRef.current
     if (lines === 0 || !terminal || readySessionRef.current !== session) return
 
-    // Mouse-claiming TUIs (kimi/claude): wheel is for READING, not for the
-    // app. Scroll the local viewport; only wheel-down at the live bottom
-    // falls through to the app below (mouse-using pagers keep working once
-    // the viewer is caught up).
-    if (appMouseRef.current) {
+    // Wheel is for READING, unconditionally: scroll the local viewport; only
+    // wheel-down at the live bottom falls through to the app below (mouse-
+    // using pagers keep working once the viewer is caught up). This also
+    // covers mouse-claiming TUIs whose claim agentboard does not track
+    // (e.g. kimi) — forwarding their wheels is a no-op that blocks reading.
+    {
       const buf = terminal.buffer.active
       const atBottom = !buf || buf.viewportY + terminal.rows >= buf.length
       if (lines < 0 || !atBottom) {
