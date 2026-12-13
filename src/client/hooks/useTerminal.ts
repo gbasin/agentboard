@@ -642,6 +642,21 @@ export function useTerminal({
     const terminal = terminalRef.current
     if (lines === 0 || !terminal || readySessionRef.current !== session) return
 
+    // Mouse-claiming TUIs (kimi/claude): wheel is for READING, not for the
+    // app. Scroll the local viewport; only wheel-down at the live bottom
+    // falls through to the app below (mouse-using pagers keep working once
+    // the viewer is caught up).
+    if (appMouseRef.current) {
+      const buf = terminal.buffer.active
+      const atBottom = !buf || buf.viewportY + terminal.rows >= buf.length
+      if (lines < 0 || !atBottom) {
+        // scrollLines: negative scrolls up (matches wheel-up's negative deltaY)
+        terminal.scrollLines(lines)
+        checkScrollPosition()
+        return
+      }
+    }
+
     const bounds = wheelBoundsRef.current
     if (bounds === null) return
 
@@ -663,7 +678,7 @@ export function useTerminal({
       if (lines < 0) setTmuxCopyMode(true)
       requestCopyModeCheck()
     }
-  }, [requestCopyModeCheck, setTmuxCopyMode])
+  }, [requestCopyModeCheck, setTmuxCopyMode, checkScrollPosition])
 
   const fitAndResize = useCallback(() => {
     const terminal = terminalRef.current

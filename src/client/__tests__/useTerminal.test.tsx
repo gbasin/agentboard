@@ -22,7 +22,11 @@ class TerminalMock {
   cols = 80
   rows = 24
   options: Record<string, unknown> = {}
-  buffer = { active: { viewportY: 0, baseY: 0 } }
+  buffer = { active: { viewportY: 0, baseY: 0, length: 40 } }
+  scrollLinesCalls: number[] = []
+  scrollLines(n: number): void {
+    this.scrollLinesCalls.push(n)
+  }
   element: HTMLElement | null = null
   writes: string[] = []
   pasteCalls: string[] = []
@@ -1923,7 +1927,7 @@ describe('useTerminal', () => {
     jest.useRealTimers()
   })
 
-  test('appMouse=true scroll-up forwards wheel without disabling mouse tracking or entering copy-mode', async () => {
+  test('appMouse=true wheel-up reads locally instead of forwarding to the app', async () => {
     globalAny.navigator = {
       userAgent: 'Chrome',
       platform: 'MacIntel',
@@ -1969,21 +1973,24 @@ describe('useTerminal', () => {
     expect(terminal.writes).toContain('\x1b[?1000h\x1b[?1002h\x1b[?1006h')
     terminal.writes.length = 0
     sendCalls.length = 0
+    terminal.scrollLinesCalls.length = 0
 
+    // Wheel-up over a mouse-claiming TUI scrolls the LOCAL viewport: no SGR
+    // wheel forwarding, no copy-mode enter/exit traffic, no mouse-disable.
     act(() => {
       terminal.emitWheel({ deltaY: -30, target: container } as unknown as WheelEvent)
     })
 
-    expect(sendCalls).toContainEqual({
-      type: 'terminal-input',
-      sessionId: 'session-1',
-      data: '\x1b[<64;40;12M',
-    })
+    expect(terminal.scrollLinesCalls).toEqual([-1])
+    expect(sendCalls.some((call) => call.type === 'terminal-input')).toBe(false)
     expect(sendCalls.some((call) => call.type === 'tmux-check-copy-mode')).toBe(false)
     expect(sendCalls.some((call) => call.type === 'tmux-cancel-copy-mode')).toBe(false)
     expect(terminal.writes.some((write) => write.includes('\x1b[?1000l'))).toBe(false)
 
+    // At the live bottom, wheel-down falls through to the app so mouse-using
+    // pagers (htop/less) keep working once the viewer is caught up.
     act(() => {
+      terminal.buffer.active.viewportY = 16 // 16 + 24 rows >= 40 length → at bottom
       listeners[0]?.({
         type: 'tmux-copy-mode-status',
         sessionId: 'session-1',
@@ -1991,12 +1998,12 @@ describe('useTerminal', () => {
         appMouse: true,
         wheelBounds: { firstCol: 12, firstRow: 1, lastCol: 20, lastRow: 8 },
       })
-      terminal.emitWheel({ deltaY: -30, clientX: 140, clientY: 35, target: container } as unknown as WheelEvent)
+      terminal.emitWheel({ deltaY: 30, clientX: 140, clientY: 35, target: container } as unknown as WheelEvent)
     })
     expect(sendCalls).toContainEqual({
       type: 'terminal-input',
       sessionId: 'session-1',
-      data: '\x1b[<64;15;4M',
+      data: '\x1b[<65;15;4M',
     })
 
     act(() => {
