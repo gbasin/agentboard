@@ -2970,6 +2970,12 @@ function handleMessage(
       // Exit tmux copy-mode when user starts typing after scrolling
       fireAndForget(handleCancelCopyMode(message.sessionId, ws), 'handleCancelCopyMode')
       return
+    case 'tmux-enter-copy-mode':
+      // Enter tmux copy-mode so wheel-up can scroll pane history (the client
+      // viewport cannot: TUIs own the alternate screen, which has no
+      // scrollback).
+      fireAndForget(handleEnterCopyMode(message.sessionId, ws), 'handleEnterCopyMode')
+      return
     case 'tmux-check-copy-mode':
       fireAndForget(handleCheckCopyMode(message.sessionId, ws), 'handleCheckCopyMode')
       return
@@ -3180,6 +3186,31 @@ async function handleCancelCopyMode(sessionId: string, ws: ServerWebSocket<WSDat
     }
   } catch {
     // Ignore errors - copy-mode may not be active
+  }
+}
+
+async function handleEnterCopyMode(sessionId: string, ws: ServerWebSocket<WSData>) {
+  const session = registry.get(sessionId)
+  if (!session) return
+  if (session.remote && !config.remoteAllowAttach) return
+
+  try {
+    // Enter tmux copy-mode for the attached session — the same attached/wrapper
+    // target resolution the cancel path uses, so grouped sessions land on the
+    // right pane.
+    const attachedTarget = resolveCopyModeTarget(sessionId, ws, session)
+    const target = resolveLocalCopyModeTarget(attachedTarget, ws.data.currentSessionId === sessionId ? ws.data.terminal : null)
+    if (session.remote && session.host) {
+      await runRemoteTmux(session.host, ['copy-mode', '-t', target])
+    } else {
+      timedSpawnSync(['tmux', 'copy-mode', '-t', target], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+        timeout: 5000,
+      })
+    }
+  } catch {
+    // Ignore errors - the status poll reports the real pane mode.
   }
 }
 

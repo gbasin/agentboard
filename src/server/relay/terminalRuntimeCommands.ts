@@ -55,3 +55,8 @@ export async function cancelTerminalCopyMode(peer: TerminalPeer, session: Termin
   const { target } = copyModeEndpoint(peer, session)
   try { await runTerminalTmux(['send-keys', '-X', '-t', target, 'cancel'], session.remote ? session.host : undefined) } catch { /* Already out of copy mode or pane gone. */ }
 }
+
+export async function enterTerminalCopyMode(peer: TerminalPeer, session: TerminalSession): Promise<void> {
+  const { target } = copyModeEndpoint(peer, session)
+  try { await runTerminalTmux(['copy-mode', '-t', target], session.remote ? session.host : undefined) } catch { /* Pane may be gone; the status poll reports the real mode. */ }
+}

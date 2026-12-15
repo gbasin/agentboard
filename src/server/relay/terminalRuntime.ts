@@ -8,12 +8,12 @@ import type { ITerminalProxy, TerminalProxyOptions } from '../terminal'
 import type { ClientMessage, TerminalErrorCode } from '../../shared/types'
 import { isValidSessionId, isValidTmuxTarget } from '../validators'
 import { armRelayClipboard, startRelayClipboard, stopRelayClipboard } from './terminalRuntimeClipboard'
-import { cancelTerminalCopyMode, captureTerminalScreen, checkTerminalCopyMode, terminalSshOptions } from './terminalRuntimeCommands'
+import { cancelTerminalCopyMode, captureTerminalScreen, checkTerminalCopyMode, enterTerminalCopyMode, terminalSshOptions } from './terminalRuntimeCommands'
 import { matchesAttach, matchesTerminalIdentity, terminalIdentity, sendTerminal, type TerminalMessage, type TerminalPeer, type TerminalRuntimeOptions } from './terminalRuntimeTypes'
 export { createTerminalPeerData } from './terminalRuntimeTypes'
 export type { TerminalPeer, TerminalPeerData, TerminalRuntimeOptions } from './terminalRuntimeTypes'
 
-const COMMANDS = new Set(['terminal-attach', 'terminal-detach', 'terminal-input', 'terminal-paste', 'terminal-resize', 'tmux-cancel-copy-mode', 'tmux-check-copy-mode'])
+const COMMANDS = new Set(['terminal-attach', 'terminal-detach', 'terminal-input', 'terminal-paste', 'terminal-resize', 'tmux-cancel-copy-mode', 'tmux-check-copy-mode', 'tmux-enter-copy-mode'])
 
 export class TerminalRuntime {
   private readonly clipboard: NonNullable<TerminalRuntimeOptions['clipboard']>
@@ -58,6 +58,14 @@ export class TerminalRuntime {
       const pending = this.pendingCopyMode.get(peer) ?? Promise.resolve()
       this.trackCopyMode(peer, pending.then(async () => {
         if (this.current(peer, sequence) && this.identityCurrent(peer, session.id)) await (this.options.cancelCopyMode ?? cancelTerminalCopyMode)(peer, session)
+      }))
+    } else if (message.type === 'tmux-enter-copy-mode') {
+      // Serialize with pending copy-mode operations the same way: a cancel
+      // queued ahead of an enter must run first, and vice versa.
+      const sequence = peer.data.terminalAttachSeq
+      const pending = this.pendingCopyMode.get(peer) ?? Promise.resolve()
+      this.trackCopyMode(peer, pending.then(async () => {
+        if (this.current(peer, sequence) && this.identityCurrent(peer, session.id)) await (this.options.enterCopyMode ?? enterTerminalCopyMode)(peer, session)
       }))
     } else if (message.type === 'terminal-input' && typeof message.data === 'string') {
       this.afterCopyMode(peer, message, () => {

@@ -63,6 +63,7 @@ function fixture() {
   const clipboard: string[] = []
   const copyChecks: string[] = []
   const copyCancels: string[] = []
+  const copyEnters: string[] = []
   let startupHold: Promise<void> | null = null
   let captureHold: Promise<void> | null = null
   let cancelHold: Promise<void> = Promise.resolve()
@@ -72,6 +73,7 @@ function fixture() {
     createProxy: options => { const proxy = new Proxy(options); proxy.beforeStart = startupHold; proxies.push(proxy); return proxy },
     capture: async target => { await captureHold; return `snapshot:${target}` },
     cancelCopyMode: (_peer, session) => { copyCancels.push(session.id); return cancelHold },
+    enterCopyMode: (_peer, session) => { copyEnters.push(session.id); return Promise.resolve() },
     checkCopyMode: async (_peer, session) => { copyChecks.push(session.id) },
     onSubmit: id => submissions.push(id),
     clipboard: { start: (_peer, session) => clipboard.push(`start:${session.id}`), stop: () => clipboard.push('stop'), arm: () => clipboard.push('arm') },
@@ -79,7 +81,7 @@ function fixture() {
   active.push({ runtime, peer })
   const attach = (id: string, attachId: number) => runtime.handle(peer, { type: 'terminal-attach', sessionId: id, attachId, cols: 80, rows: 24 })
   const input = (id: string, attachId: number, data = 'input') => runtime.handle(peer, { type: 'terminal-input', sessionId: id, attachId, data })
-  return { sessions, messages, proxies, submissions, clipboard, copyChecks, copyCancels, peer, runtime, attach, input, holdStart: (hold: Promise<void> | null) => { startupHold = hold }, holdCapture: (hold: Promise<void> | null) => { captureHold = hold }, holdCancel: (hold: Promise<void>) => { cancelHold = hold } }
+  return { sessions, messages, proxies, submissions, clipboard, copyChecks, copyCancels, copyEnters, peer, runtime, attach, input, holdStart: (hold: Promise<void> | null) => { startupHold = hold }, holdCapture: (hold: Promise<void> | null) => { captureHold = hold }, holdCancel: (hold: Promise<void>) => { cancelHold = hold } }
 }
 
 async function until(predicate: () => boolean) {
@@ -200,6 +202,24 @@ test('copy-mode cancellation precedes queued typing; a disconnect drops that que
   expect(f.proxies[0].writes).toEqual([
     { target: 'board:@0', data: 'first' }, { target: 'board:@0', data: 'second' }, { target: 'board:@1', data: 'new-target' },
   ])
+})
+
+test('tmux-enter-copy-mode routes to the enter hook and serializes behind a pending cancel', async () => {
+  const f = fixture(), cancel = deferred()
+  f.attach('A', 1)
+  await until(() => f.peer.data.inputReady)
+  f.holdCancel(cancel.promise)
+  f.runtime.handle(f.peer, { type: 'tmux-cancel-copy-mode', sessionId: 'A', attachId: 1 })
+  f.runtime.handle(f.peer, { type: 'tmux-enter-copy-mode', sessionId: 'A', attachId: 1 })
+  // The enter waits for the in-flight cancel instead of racing it.
+  expect(f.copyEnters).toEqual([])
+  cancel.resolve()
+  await until(() => f.copyEnters.length === 1)
+  expect(f.copyEnters).toEqual(['A'])
+  expect(f.copyCancels).toEqual(['A'])
+  expect(f.runtime.handle(f.peer, { type: 'tmux-enter-copy-mode', sessionId: 'ZZZ', attachId: 1 })).toBe(true)
+  await until(() => true)
+  expect(f.copyEnters).toEqual(['A'])
 })
 
 test('remote attach restrictions apply before proxy construction', () => {

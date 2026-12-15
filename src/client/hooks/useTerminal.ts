@@ -642,43 +642,68 @@ export function useTerminal({
     const terminal = terminalRef.current
     if (lines === 0 || !terminal || readySessionRef.current !== session) return
 
-    // Wheel is for READING, unconditionally: scroll the local viewport; only
-    // wheel-down at the live bottom falls through to the app below (mouse-
-    // using pagers keep working once the viewer is caught up). This also
-    // covers mouse-claiming TUIs whose claim agentboard does not track
-    // (e.g. kimi) — forwarding their wheels is a no-op that blocks reading.
-    {
-      const buf = terminal.buffer.active
-      const atBottom = !buf || buf.viewportY + terminal.rows >= buf.length
-      if (lines < 0 || !atBottom) {
-        // scrollLines: negative scrolls up (matches wheel-up's negative deltaY)
-        terminal.scrollLines(lines)
-        checkScrollPosition()
-        return
+    const forwardWheel = () => {
+      const bounds = wheelBoundsRef.current
+      if (bounds === null) return
+      const cell = appMouseRef.current && bounds && containerRef.current
+        ? terminalMouseCell(containerRef.current, terminal, point) : null
+      // The tmux pane can be smaller than this client when another viewer sizes
+      // the window. Use a visible pane cell, not the center of the browser grid.
+      const col = bounds
+        ? Math.max(bounds.firstCol, Math.min(bounds.lastCol, cell?.col ?? bounds.firstCol))
+        : Math.max(1, Math.floor(terminal.cols / 2))
+      const row = bounds
+        ? Math.max(bounds.firstRow, Math.min(bounds.lastRow, cell?.row ?? bounds.firstRow))
+        : Math.max(1, Math.floor(terminal.rows / 2))
+      const button = lines > 0 ? 65 : 64
+      for (let i = 0; i < Math.abs(lines); i++) {
+        sendMessageRef.current({ type: 'terminal-input', sessionId: session, data: `\x1b[<${button};${col};${row}M` })
       }
     }
 
-    const bounds = wheelBoundsRef.current
-    if (bounds === null) return
+    if (inTmuxCopyModeRef.current) {
+      // Real tmux copy mode: tmux repaints the pane as it scrolls, so wheel
+      // events forward as mouse input and the view actually moves. The
+      // client viewport cannot do this — TUIs own the alternate screen,
+      // which has no local scrollback.
+      forwardWheel()
+      return
+    }
 
-    const cell = appMouseRef.current && bounds && containerRef.current
-      ? terminalMouseCell(containerRef.current, terminal, point) : null
-    // The tmux pane can be smaller than this client when another viewer sizes
-    // the window. Use a visible pane cell, not the center of the browser grid.
-    const col = bounds
-      ? Math.max(bounds.firstCol, Math.min(bounds.lastCol, cell?.col ?? bounds.firstCol))
-      : Math.max(1, Math.floor(terminal.cols / 2))
-    const row = bounds
-      ? Math.max(bounds.firstRow, Math.min(bounds.lastRow, cell?.row ?? bounds.firstRow))
-      : Math.max(1, Math.floor(terminal.rows / 2))
-    const button = lines > 0 ? 65 : 64
-    for (let i = 0; i < Math.abs(lines); i++) {
-      sendMessageRef.current({ type: 'terminal-input', sessionId: session, data: `\x1b[<${button};${col};${row}M` })
+    const buf = terminal.buffer.active
+    const atBottom = !buf || buf.viewportY + terminal.rows >= buf.length
+    if (lines < 0) {
+      // Wheel-up reads history. The client buffer only holds the current
+      // screen plus the live tail (attach snapshots carry no pane history
+      // and mode state), so local scrolling runs out quickly: xterm clamps
+      // the viewport at the top and the wheel becomes an invisible no-op.
+      // When the wheel produces no movement, the pane's real history —
+      // which lives server-side in tmux — is engaged via copy mode; the
+      // banner then agrees with pane_in_mode and later wheels ride tmux's
+      // own scrolling.
+      const viewportBefore = buf ? buf.viewportY : 0
+      terminal.scrollLines(lines)
+      if ((terminal.buffer.active?.viewportY ?? viewportBefore) === viewportBefore) {
+        setTmuxCopyMode(true)
+        sendMessageRef.current({ type: 'tmux-enter-copy-mode', sessionId: session })
+        requestCopyModeCheck()
+        return
+      }
+      checkScrollPosition()
+      return
     }
-    if (!appMouseRef.current) {
-      if (lines < 0) setTmuxCopyMode(true)
-      requestCopyModeCheck()
+    if (!atBottom) {
+      // scrollLines: positive scrolls down (matches wheel-down's deltaY)
+      terminal.scrollLines(lines)
+      checkScrollPosition()
+      return
     }
+    // At the live bottom, wheel-down reaches mouse-using apps (htop, less
+    // --mouse) so they keep scrolling once the viewer is caught up. Apps
+    // that don't claim the mouse ignore the sequence — a no-op beats
+    // feeding SGR into a non-mouse stdin.
+    if (!appMouseRef.current) return
+    forwardWheel()
   }, [requestCopyModeCheck, setTmuxCopyMode, checkScrollPosition])
 
   const fitAndResize = useCallback(() => {

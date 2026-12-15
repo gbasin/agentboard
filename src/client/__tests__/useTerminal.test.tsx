@@ -22,10 +22,15 @@ class TerminalMock {
   cols = 80
   rows = 24
   options: Record<string, unknown> = {}
-  buffer = { active: { viewportY: 0, baseY: 0, length: 40 } }
+  buffer = { active: { type: 'normal', viewportY: 0, baseY: 0, length: 40 } }
   scrollLinesCalls: number[] = []
   scrollLines(n: number): void {
     this.scrollLinesCalls.push(n)
+    // Emulate xterm: the viewport clamps at the top of the buffer, so a
+    // scroll past the top produces no movement.
+    const buf = this.buffer.active
+    const maxViewport = Math.max(0, (buf.length ?? 40) - this.rows)
+    buf.viewportY = Math.max(0, Math.min(maxViewport, buf.viewportY + n))
   }
   element: HTMLElement | null = null
   writes: string[] = []
@@ -695,9 +700,9 @@ describe('useTerminal', () => {
 
     terminal.selection = ''
 
-    // Wheel is for reading: wheel-up scrolls the local viewport only — no
-    // input forwarding, no copy-mode traffic (the onScrollChange flip is
-    // driven by the real scrollLines, which the mock only records).
+    // Wheel is for reading: with local history available, wheel-up scrolls
+    // the local viewport only — no input forwarding, no copy-mode traffic.
+    terminal.buffer.active.viewportY = 8 // history above: the scroll moves
     sendCalls.length = 0
     terminal.scrollLinesCalls.length = 0
     act(() => {
@@ -1983,6 +1988,9 @@ describe('useTerminal', () => {
 
     // Wheel-up over a mouse-claiming TUI scrolls the LOCAL viewport: no SGR
     // wheel forwarding, no copy-mode enter/exit traffic, no mouse-disable.
+    // (The viewport sits above 0 so local history is actually available;
+    // exhausting it engages copy mode — covered in its own test.)
+    terminal.buffer.active.viewportY = 8
     act(() => {
       terminal.emitWheel({ deltaY: -30, target: container } as unknown as WheelEvent)
     })
@@ -2063,6 +2071,7 @@ describe('useTerminal', () => {
 
     // Wheel-up reads locally now: it scrolls the viewport and must not touch
     // mouse tracking (the disable/re-enable dance belongs to copy mode).
+    terminal.buffer.active.viewportY = 8 // history above: the scroll moves
     act(() => {
       terminal.emitWheel({ deltaY: -30, target: container } as unknown as WheelEvent)
     })
@@ -2534,6 +2543,8 @@ describe('useTerminal', () => {
 
     // Wheel-up over a non-mouse app reads the local viewport: no SGR
     // forwarding, no copy-mode banner, no status check, no tracking write.
+    // (The viewport sits above 0 so local history is available.)
+    terminal.buffer.active.viewportY = 8
     act(() => {
       terminal.emitWheel({ deltaY: -30, target: container } as unknown as WheelEvent)
     })
@@ -2542,23 +2553,103 @@ describe('useTerminal', () => {
     expect(sendCalls).toEqual([])
     expect(terminal.writes).toEqual([])
 
-    // Caught up at the live bottom, wheel-down falls through to the app so
-    // mouse-using pagers keep working. The SGR targets a visible pane cell,
-    // and the fall-through still refreshes the copy-mode status once.
+    // Caught up at the live bottom, wheel-down into a non-mouse app is a
+    // no-op: the SGR sequence would land on a stdin that ignores it.
     act(() => {
       terminal.buffer.active.viewportY = 16 // 16 + 24 rows >= 40 length → at bottom
       terminal.emitWheel({ deltaY: 30, clientX: 140, clientY: 35, target: container } as unknown as WheelEvent)
     })
 
-    expect(sendCalls).toEqual([
-      {
-        type: 'terminal-input',
+    expect(sendCalls).toEqual([])
+    expect(terminal.scrollLinesCalls).toEqual([-1])
+
+    act(() => {
+      renderer.unmount()
+    })
+  })
+
+  test('wheel-up with no local history engages tmux copy mode and wheels then scroll it', async () => {
+    globalAny.navigator = {
+      userAgent: 'Chrome',
+      platform: 'MacIntel',
+      maxTouchPoints: 0,
+      clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') },
+    } as unknown as Navigator
+
+    const sendCalls: Array<Record<string, unknown>> = []
+    const listeners: Array<(message: ServerMessage) => void> = []
+    const { container } = createContainerMock()
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1"
+          tmuxTarget="agentboard:@1"
+          sendMessage={(message) => { sendCalls.push(message) }}
+          subscribe={(listener) => {
+            listeners.push(listener); listener({ type: 'terminal-ready', sessionId: 'session-1' })
+            return () => {}
+          }}
+          theme={{ background: '#000' }}
+          fontSize={12}
+        />,
+        { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+
+    const terminal = TerminalMock.instances[0]
+    if (!terminal) throw new Error('Expected terminal instance')
+
+    // The client buffer only holds the current screen: at viewportY 0 the
+    // wheel produces no movement, so the pane's server-side history is
+    // engaged via tmux copy mode instead of silently doing nothing.
+    act(() => {
+      listeners[0]?.({
+        type: 'tmux-copy-mode-status',
         sessionId: 'session-1',
-        data: '\x1b[<65;12;1M',
-      },
+        inCopyMode: false,
+        appMouse: false,
+        wheelBounds: { firstCol: 12, firstRow: 1, lastCol: 20, lastRow: 8 },
+      })
+    })
+    terminal.writes.length = 0
+    sendCalls.length = 0
+
+    act(() => {
+      terminal.emitWheel({ deltaY: -30, target: container } as unknown as WheelEvent)
+    })
+
+    // The attempted local scroll (clamped, no movement) plus the optimistic
+    // banner, the enter request, and its follow-up status check.
+    expect(terminal.writes).toContain('\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l')
+    expect(sendCalls).toEqual([
+      { type: 'tmux-enter-copy-mode', sessionId: 'session-1' },
       { type: 'tmux-check-copy-mode', sessionId: 'session-1' },
     ])
     expect(terminal.scrollLinesCalls).toEqual([-1])
+
+    // The status poll confirms the real mode; wheels now ride tmux's copy
+    // mode as mouse input and the view scrolls via pane repaints.
+    act(() => {
+      listeners[0]?.({
+        type: 'tmux-copy-mode-status',
+        sessionId: 'session-1',
+        inCopyMode: true,
+        appMouse: false,
+        wheelBounds: { firstCol: 12, firstRow: 1, lastCol: 20, lastRow: 8 },
+      })
+    })
+    sendCalls.length = 0
+    act(() => {
+      terminal.emitWheel({ deltaY: -30, target: container } as unknown as WheelEvent)
+    })
+    expect(sendCalls).toEqual([{
+      type: 'terminal-input',
+      sessionId: 'session-1',
+      data: '\x1b[<64;12;1M',
+    }])
 
     act(() => {
       renderer.unmount()
@@ -2760,6 +2851,7 @@ describe('useTerminal', () => {
     globalAny.cancelAnimationFrame = id => { cancelled.push(id) }
     const terminal = TerminalMock.instances[0]
     if (!terminal) throw new Error('Expected terminal instance')
+    terminal.buffer.active.viewportY = 10 // history above: the swipe scrolls
     terminal.scrollLinesCalls.length = 0
     const start = { clientX: 120, clientY: 100 }
     const end = { clientX: 120, clientY: 140 }

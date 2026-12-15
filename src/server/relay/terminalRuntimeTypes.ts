@@ -49,6 +49,7 @@ export interface TerminalRuntimeOptions {
   createProxy?: (options: TerminalProxyOptions) => ITerminalProxy
   capture?: (target: string, host?: string) => Promise<string | null>
   cancelCopyMode?: (peer: TerminalPeer, session: TerminalSession) => Promise<void>
+  enterCopyMode?: (peer: TerminalPeer, session: TerminalSession) => Promise<void>
   checkCopyMode?: (peer: TerminalPeer, session: TerminalSession, isCurrent: () => boolean) => Promise<void>
   clipboard?: {
     start(peer: TerminalPeer, session: TerminalSession): void

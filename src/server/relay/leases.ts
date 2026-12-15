@@ -35,7 +35,7 @@ const GRACE_MS = duration('AGENTBOARD_RELAY_GRACE_MS', 60_000)
 const PROGRESS_MS = duration('AGENTBOARD_RELAY_PROGRESS_MS', 90_000)
 const MAX_LEASES = 32
 const MAX_OUTPUT_BYTES = 1024 * 1024
-const TERMINAL_TYPES = new Set(['terminal-attach', 'terminal-detach', 'terminal-input', 'terminal-paste', 'terminal-resize', 'tmux-cancel-copy-mode', 'tmux-check-copy-mode'])
+const TERMINAL_TYPES = new Set(['terminal-attach', 'terminal-detach', 'terminal-input', 'terminal-paste', 'terminal-resize', 'tmux-cancel-copy-mode', 'tmux-check-copy-mode', 'tmux-enter-copy-mode'])
 
 export class TerminalLeases {
   private paneOutput = new PaneOutputRouter(error => this.notify({ type: 'fatal', error }))
