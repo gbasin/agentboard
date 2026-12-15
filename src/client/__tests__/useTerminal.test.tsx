@@ -2630,8 +2630,9 @@ describe('useTerminal', () => {
     ])
     expect(terminal.scrollLinesCalls).toEqual([-1])
 
-    // The status poll confirms the real mode; wheels now ride tmux's copy
-    // mode as mouse input and the view scrolls via pane repaints.
+    // The status poll confirms the real mode; wheels convert to explicit
+    // tmux scroll commands — copy mode ignores mouse input when tmux's
+    // `mouse` option is off, so SGR sequences are a dead path there.
     act(() => {
       listeners[0]?.({
         type: 'tmux-copy-mode-status',
@@ -2645,11 +2646,17 @@ describe('useTerminal', () => {
     act(() => {
       terminal.emitWheel({ deltaY: -30, target: container } as unknown as WheelEvent)
     })
-    expect(sendCalls).toEqual([{
-      type: 'terminal-input',
-      sessionId: 'session-1',
-      data: '\x1b[<64;12;1M',
-    }])
+    expect(sendCalls).toEqual([
+      { type: 'tmux-copy-mode-scroll', sessionId: 'session-1', lines: -1 },
+    ])
+    // Wheel-down in copy mode scrolls back the other way.
+    act(() => {
+      terminal.emitWheel({ deltaY: 30, target: container } as unknown as WheelEvent)
+    })
+    expect(sendCalls).toEqual([
+      { type: 'tmux-copy-mode-scroll', sessionId: 'session-1', lines: -1 },
+      { type: 'tmux-copy-mode-scroll', sessionId: 'session-1', lines: 1 },
+    ])
 
     act(() => {
       renderer.unmount()

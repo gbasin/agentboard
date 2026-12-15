@@ -227,6 +227,7 @@ export type ClientMessage = (
   | { type: 'session-refresh' }
   | { type: 'tmux-cancel-copy-mode'; sessionId: string }
   | { type: 'tmux-enter-copy-mode'; sessionId: string }
+  | { type: 'tmux-copy-mode-scroll'; sessionId: string; lines: number }
   | { type: 'tmux-check-copy-mode'; sessionId: string }
   | { type: 'terminal-snapshot-request'; sessionId: string; requestId: number }
   | { type: 'session-wake'; sessionId: string }

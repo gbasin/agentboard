@@ -3366,20 +3366,24 @@ describe('server message handlers', () => {
     ws.data.currentSessionId = baseSession.id
     ws.data.currentTmuxTarget = 'agentboard:1.1'
 
-    let sendKeysTarget = ''
+    const sendKeysCalls: string[][] = []
     let copyModeTarget = ''
     let displayTarget = ''
     spawnSyncImpl = ((...args: Parameters<typeof Bun.spawnSync>) => {
       const command = Array.isArray(args[0]) ? args[0] : [String(args[0])]
       const tmuxArgs = getTmuxArgs(command as string[])
       if (tmuxArgs[0] === 'send-keys') {
-        sendKeysTarget = tmuxArgs[3] ?? ''
+        sendKeysCalls.push(tmuxArgs as unknown as string[])
+      }
+      const afterFlag = (tmuxArgs: string[], flag: string) => {
+        const i = tmuxArgs.indexOf(flag)
+        return i === -1 ? '' : tmuxArgs[i + 1] ?? ''
       }
       if (tmuxArgs[0] === 'copy-mode') {
-        copyModeTarget = tmuxArgs[2] ?? ''
+        copyModeTarget = afterFlag(tmuxArgs, '-t')
       }
       if (tmuxArgs[0] === 'display-message') {
-        displayTarget = tmuxArgs[3] ?? ''
+        displayTarget = afterFlag(tmuxArgs, '-t')
         // Format: pane_in_mode,alternate_on,mouse_any_flag — classic copy-mode here.
         return {
           exitCode: 0,
@@ -3405,6 +3409,14 @@ describe('server message handlers', () => {
     )
     websocket.message?.(
       ws as never,
+      JSON.stringify({ type: 'tmux-copy-mode-scroll', sessionId: baseSession.id, lines: -3 })
+    )
+    websocket.message?.(
+      ws as never,
+      JSON.stringify({ type: 'tmux-copy-mode-scroll', sessionId: baseSession.id, lines: 3 })
+    )
+    websocket.message?.(
+      ws as never,
       JSON.stringify({ type: 'tmux-cancel-copy-mode', sessionId: baseSession.id })
     )
     websocket.message?.(
@@ -3414,7 +3426,12 @@ describe('server message handlers', () => {
 
     await waitFor(() => sent.some((message) => message.type === 'tmux-copy-mode-status'))
     expect(copyModeTarget).toBe('agentboard:1.1')
-    expect(sendKeysTarget).toBe('agentboard:1.1')
+    // The scroll converts to a send-keys scroll command, preserving the
+    // wheel's sign (negative lines = wheel-up = -U); the cancel keeps its
+    // existing shape.
+    expect(sendKeysCalls).toContainEqual(['send-keys', '-X', '-N', '3', '-t', 'agentboard:1.1', 'scroll-up'])
+    expect(sendKeysCalls).toContainEqual(['send-keys', '-X', '-N', '3', '-t', 'agentboard:1.1', 'scroll-down'])
+    expect(sendKeysCalls).toContainEqual(['send-keys', '-X', '-t', 'agentboard:1.1', 'cancel'])
     expect(displayTarget).toBe('agentboard:1.1')
 
     const statusMessage = sent.find(

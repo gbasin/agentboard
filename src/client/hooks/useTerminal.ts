@@ -662,11 +662,10 @@ export function useTerminal({
     }
 
     if (inTmuxCopyModeRef.current) {
-      // Real tmux copy mode: tmux repaints the pane as it scrolls, so wheel
-      // events forward as mouse input and the view actually moves. The
-      // client viewport cannot do this — TUIs own the alternate screen,
-      // which has no local scrollback.
-      forwardWheel()
+      // Real tmux copy mode: convert the wheel to an explicit tmux scroll
+      // command. Copy mode ignores mouse input when tmux's `mouse` option
+      // is off, so SGR sequences are a dead path there.
+      sendMessageRef.current({ type: 'tmux-copy-mode-scroll', sessionId: session, lines })
       return
     }
 

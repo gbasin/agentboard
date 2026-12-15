@@ -58,5 +58,17 @@ export async function cancelTerminalCopyMode(peer: TerminalPeer, session: Termin
 
 export async function enterTerminalCopyMode(peer: TerminalPeer, session: TerminalSession): Promise<void> {
   const { target } = copyModeEndpoint(peer, session)
-  try { await runTerminalTmux(['copy-mode', '-t', target], session.remote ? session.host : undefined) } catch { /* Pane may be gone; the status poll reports the real mode. */ }
+  try { await runTerminalTmux(['copy-mode', '-e', '-t', target], session.remote ? session.host : undefined) } catch { /* Pane may be gone; the status poll reports the real mode. */ }
+}
+
+/** Scroll within tmux copy mode. tmux copy mode ignores mouse input when the
+ * `mouse` option is off, so wheels convert to explicit copy-mode scroll
+ * commands: `send-keys -X -N <count> -t <target> scroll-up|scroll-down`
+ * (tmux 3.4 has no -U/-D flags on send-keys -X). Negative lines = up. */
+export async function scrollTerminalCopyMode(peer: TerminalPeer, session: TerminalSession, lines: number): Promise<void> {
+  if (lines === 0) return
+  const { target } = copyModeEndpoint(peer, session)
+  const command = lines > 0 ? 'scroll-down' : 'scroll-up'
+  const count = String(Math.abs(Math.trunc(lines)))
+  try { await runTerminalTmux(['send-keys', '-X', '-N', count, '-t', target, command], session.remote ? session.host : undefined) } catch { /* Copy mode may have exited; the status poll reports the real mode. */ }
 }

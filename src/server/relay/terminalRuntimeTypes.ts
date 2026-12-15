@@ -50,6 +50,7 @@ export interface TerminalRuntimeOptions {
   capture?: (target: string, host?: string) => Promise<string | null>
   cancelCopyMode?: (peer: TerminalPeer, session: TerminalSession) => Promise<void>
   enterCopyMode?: (peer: TerminalPeer, session: TerminalSession) => Promise<void>
+  scrollCopyMode?: (peer: TerminalPeer, session: TerminalSession, lines: number) => Promise<void>
   checkCopyMode?: (peer: TerminalPeer, session: TerminalSession, isCurrent: () => boolean) => Promise<void>
   clipboard?: {
     start(peer: TerminalPeer, session: TerminalSession): void

@@ -2976,6 +2976,11 @@ function handleMessage(
       // scrollback).
       fireAndForget(handleEnterCopyMode(message.sessionId, ws), 'handleEnterCopyMode')
       return
+    case 'tmux-copy-mode-scroll':
+      // Convert copy-mode wheels into tmux scroll commands — tmux copy mode
+      // ignores mouse input when the mouse option is off.
+      fireAndForget(handleScrollCopyMode(message.sessionId, message.lines, ws), 'handleScrollCopyMode')
+      return
     case 'tmux-check-copy-mode':
       fireAndForget(handleCheckCopyMode(message.sessionId, ws), 'handleCheckCopyMode')
       return
@@ -3201,9 +3206,9 @@ async function handleEnterCopyMode(sessionId: string, ws: ServerWebSocket<WSData
     const attachedTarget = resolveCopyModeTarget(sessionId, ws, session)
     const target = resolveLocalCopyModeTarget(attachedTarget, ws.data.currentSessionId === sessionId ? ws.data.terminal : null)
     if (session.remote && session.host) {
-      await runRemoteTmux(session.host, ['copy-mode', '-t', target])
+      await runRemoteTmux(session.host, ['copy-mode', '-e', '-t', target])
     } else {
-      timedSpawnSync(['tmux', 'copy-mode', '-t', target], {
+      timedSpawnSync(['tmux', 'copy-mode', '-e', '-t', target], {
         stdout: 'pipe',
         stderr: 'pipe',
         timeout: 5000,
@@ -3211,6 +3216,33 @@ async function handleEnterCopyMode(sessionId: string, ws: ServerWebSocket<WSData
     }
   } catch {
     // Ignore errors - the status poll reports the real pane mode.
+  }
+}
+
+async function handleScrollCopyMode(sessionId: string, lines: number, ws: ServerWebSocket<WSData>) {
+  const session = registry.get(sessionId)
+  if (!session) return
+  if (session.remote && !config.remoteAllowAttach) return
+  if (!Number.isFinite(lines) || Math.trunc(lines) === 0) return
+
+  try {
+    // Scroll the copy-mode view for the attached session — same attached/
+    // wrapper target resolution the enter path uses.
+    const attachedTarget = resolveCopyModeTarget(sessionId, ws, session)
+    const target = resolveLocalCopyModeTarget(attachedTarget, ws.data.currentSessionId === sessionId ? ws.data.terminal : null)
+    const count = String(Math.abs(Math.trunc(lines)))
+    const command = lines > 0 ? 'scroll-down' : 'scroll-up'
+    if (session.remote && session.host) {
+      await runRemoteTmux(session.host, ['send-keys', '-X', '-N', count, '-t', target, command])
+    } else {
+      timedSpawnSync(['tmux', 'send-keys', '-X', '-N', count, '-t', target, command], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+        timeout: 5000,
+      })
+    }
+  } catch {
+    // Ignore errors - copy-mode may have exited; the status poll catches up.
   }
 }
 
