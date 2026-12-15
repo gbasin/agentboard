@@ -138,6 +138,10 @@ export default function Terminal({
   const isiOS = isIOSDevice()
   const isMobileLayout = useIsMobileLayout()
   const [showScrollButton, setShowScrollButton] = useState(false)
+  // Mobile: the copy-mode feedback pill auto-fades so swipe reading continues
+  // uninterrupted; the persistent Exit affordance lives in the header row.
+  const [copyModeHintVisible, setCopyModeHintVisible] = useState(false)
+  const copyModeHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isSelectingText, setIsSelectingText] = useState(false)
   const [showEndConfirm, setShowEndConfirm] = useState(false)
   const [showMoreMenu, setShowMoreMenu] = useState(false)
@@ -228,6 +232,24 @@ export default function Terminal({
   const snapshotOpen = snapshot.state.status !== 'closed'
   const handleSelectText = useOpenSelectText(snapshot.open, clearIOSSelectionRef)
   const rejoinWrapped = shouldRejoinWrapped(snapshot.state, session?.agentType)
+
+  // Mobile: the copy-mode feedback pill shows on engage and fades after
+  // ~2s — swipe reading continues uninterrupted (swipes convert to copy-mode
+  // scroll commands regardless of the pill), and the Exit affordance lives
+  // in the terminal's header row instead of a lingering popup.
+  useEffect(() => {
+    if (!isMobileLayout) return
+    if (isTmuxCopyMode) {
+      setCopyModeHintVisible(true)
+      if (copyModeHintTimer.current) clearTimeout(copyModeHintTimer.current)
+      copyModeHintTimer.current = setTimeout(() => setCopyModeHintVisible(false), 2000)
+    } else {
+      setCopyModeHintVisible(false)
+    }
+    return () => {
+      if (copyModeHintTimer.current) clearTimeout(copyModeHintTimer.current)
+    }
+  }, [isTmuxCopyMode, isMobileLayout])
 
   const scrollToBottom = useCallback(() => {
     // Exit tmux copy-mode to return to live output (oracle recommendation)
@@ -1114,6 +1136,58 @@ export default function Terminal({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- use session?.id and refs to avoid re-running on unrelated changes
   }, [session?.id, containerRef, terminalRef, isiOS, isMobileLayout, isDrawerOpen, fontSize, lineHeight, sendWheelScroll, session?.tmuxWindow, connectionStatus, connectionEpoch, isReadOnly])
 
+  // Desktop layout on a touch device (phone browsers requesting the desktop
+  // site, touchscreen laptops): the gesture layer above is gated to the
+  // mobile layout, so give the terminal the same swipe-to-read support —
+  // local viewport scroll with the wheel path's at-bottom rules via
+  // sendWheelScroll. Touches never reach the app.
+  useEffect(() => {
+    if (isMobileLayout || isiOS) return
+    const container = containerRef.current
+    const touchSession = session?.id
+    if (!container || !touchSession) return
+
+    let lastY: number | null = null
+    let accumulatedDelta = 0
+    const lineHeightPx = Math.round(fontSize * lineHeight)
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) {
+        lastY = null
+        return
+      }
+      lastY = e.touches[0].clientY
+      accumulatedDelta = 0
+    }
+    const onTouchMove = (e: TouchEvent) => {
+      if (lastY === null || e.touches.length !== 1) return
+      e.preventDefault()
+      e.stopPropagation()
+      const y = e.touches[0].clientY
+      const deltaY = lastY - y
+      lastY = y
+      accumulatedDelta += deltaY
+      const threshold = Math.max(6, lineHeightPx * 0.6)
+      const scrollEvents = Math.trunc(accumulatedDelta / threshold)
+      if (scrollEvents !== 0) {
+        sendWheelScroll(touchSession, scrollEvents, { clientX: e.touches[0].clientX, clientY: y })
+        accumulatedDelta -= scrollEvents * threshold
+      }
+    }
+    const onTouchEnd = () => { lastY = null }
+
+    container.addEventListener('touchstart', onTouchStart, { passive: true })
+    container.addEventListener('touchmove', onTouchMove, { passive: false })
+    container.addEventListener('touchend', onTouchEnd)
+    container.addEventListener('touchcancel', onTouchEnd)
+    return () => {
+      container.removeEventListener('touchstart', onTouchStart)
+      container.removeEventListener('touchmove', onTouchMove)
+      container.removeEventListener('touchend', onTouchEnd)
+      container.removeEventListener('touchcancel', onTouchEnd)
+    }
+  }, [session?.id, containerRef, isMobileLayout, isiOS, sendWheelScroll, fontSize, lineHeight])
+
   const handleSendKey = useCallback(
     (key: string) => {
       if (!session || isReadOnly) return
@@ -1552,23 +1626,36 @@ export default function Terminal({
           </div>
         )}
 
-        {/* Copy-mode indicator / scroll to bottom button */}
-        {isTmuxCopyMode && session && !isSelectingText ? (
-          <button
-            type="button"
-            onClick={scrollToBottom}
-            className={`absolute bottom-14 left-1/2 z-20 flex h-10 items-center justify-center rounded-full border border-amber-400/35 bg-amber-500/20 text-amber-100 shadow-lg backdrop-blur-sm transition-all hover:bg-amber-500/30 active:scale-95 md:hidden ${TOUCH_TARGET_CLASS}`}
-            style={{ transform: 'translateX(-50%)' }}
-            title="Exit tmux copy mode and return to live output"
-            aria-label="Exit copy mode"
+        {/* Copy-mode feedback: on touch devices a compact tap-through pill
+            fades after ~2s (swipe reading continues — swipes convert to
+            copy-mode scroll commands), and the Exit affordance lives in the
+            header row; the jump-to-bottom button covers the scrolled case. */}
+        {isMobileLayout && isTmuxCopyMode && session && !isSelectingText && (
+          <div
+            className="absolute right-2 top-2 z-40 flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/20 py-0.5 pl-2.5 pr-1 text-amber-100 shadow-sm backdrop-blur-sm"
+            data-testid="copy-mode-chip"
           >
-            <span className="px-3 text-[11px] font-semibold uppercase tracking-wide">
-              Copy mode
-            </span>
-            <span className="self-stretch border-l border-amber-400/25" aria-hidden="true" />
-            <span className="px-3 text-sm font-medium">Exit</span>
-          </button>
-        ) : showScrollButton && session && !isSelectingText ? (
+            <span className="text-[10px] font-semibold uppercase tracking-wide">Copy mode</span>
+            <button
+              type="button"
+              onClick={scrollToBottom}
+              className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-amber-100 active:scale-95"
+              title="Exit tmux copy mode and return to live output"
+              aria-label="Exit copy mode"
+            >
+              Exit
+            </button>
+          </div>
+        )}
+        {isMobileLayout && isTmuxCopyMode && session && !isSelectingText && copyModeHintVisible && (
+          <div
+            className="pointer-events-none absolute bottom-14 left-1/2 z-20 -translate-x-1/2 rounded-full border border-amber-400/25 bg-amber-500/15 px-2.5 py-1 text-[10px] font-medium text-amber-100/90 backdrop-blur-sm transition-opacity duration-500"
+            data-testid="copy-mode-hint"
+          >
+            Swipe to scroll history · Exit top right
+          </div>
+        )}
+        {showScrollButton && session && !isSelectingText && !isTmuxCopyMode ? (
           <button
             type="button"
             onClick={scrollToBottom}

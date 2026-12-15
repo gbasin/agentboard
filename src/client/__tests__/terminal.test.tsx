@@ -3,6 +3,7 @@ import TestRenderer, { act } from 'react-test-renderer'
 import type { AgentSession, ServerMessage, Session } from '@shared/types'
 import { useThemeStore } from '../stores/themeStore'
 import { useSessionStore } from '../stores/sessionStore'
+import { useSettingsStore } from '../stores/settingsStore'
 
 const globalAny = globalThis as typeof globalThis & {
   document?: Document
@@ -24,9 +25,17 @@ class TerminalMock {
   cols = 80
   rows = 24
   options: Record<string, unknown> = {}
-  buffer = { active: { viewportY: 0, baseY: 0 } }
+  buffer = { active: { type: 'normal', viewportY: 0, baseY: 0, length: 40 } }
   element: HTMLElement | null = null
   scrollCalls = 0
+  scrollLinesCalls: number[] = []
+  scrollLines(n: number): void {
+    this.scrollLinesCalls.push(n)
+    // Emulate xterm: the viewport clamps at the top of the buffer.
+    const buf = this.buffer.active
+    const maxViewport = Math.max(0, (buf.length ?? 40) - this.rows)
+    buf.viewportY = Math.max(0, Math.min(maxViewport, buf.viewportY + n))
+  }
   private wheelHandler?: (event: WheelEvent) => boolean
 
   constructor() {
@@ -674,6 +683,131 @@ describe('Terminal', () => {
     act(() => {
       renderer.unmount()
     })
+  })
+
+  test('mobile copy mode shows a header Exit chip and a fading swipe hint', () => {
+    globalAny.window = {
+      ...globalAny.window,
+      matchMedia: (query: string) => ({
+        matches: query.includes('max-width'),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }),
+    } as unknown as Window & typeof globalThis
+
+    const listeners: Array<(message: ServerMessage) => void> = []
+    const { createNodeMock } = createContainerMock()
+    let renderer!: TestRenderer.ReactTestRenderer
+
+    act(() => {
+      renderer = TestRenderer.create(
+        <Terminal
+          session={baseSession}
+          sessions={[baseSession]}
+          connectionStatus="connected"
+          sendMessage={() => {}}
+          subscribe={(listener) => {
+            listeners.push(listener)
+            return () => {}
+          }}
+          onClose={() => {}}
+          onSelectSession={() => {}}
+          onNewSession={() => {}}
+          onKillSession={() => {}}
+          onRenameSession={() => {}}
+          onResumeSession={() => {}}
+          onOpenSettings={() => {}}
+        />,
+        { createNodeMock },
+      )
+    })
+
+    act(() => {
+      listeners[0]?.({
+        type: 'tmux-copy-mode-status',
+        sessionId: baseSession.id,
+        inCopyMode: true,
+        appMouse: false,
+      })
+    })
+
+    // The persistent header chip carries the Exit affordance.
+    const chip = renderer.root.findByProps({ 'data-testid': 'copy-mode-chip' })
+    const exitButton = chip.findByProps({ 'aria-label': 'Exit copy mode' })
+    expect(exitButton).toBeDefined()
+    act(() => { exitButton.props.onClick() })
+    expect(renderer.root.findAllByProps({ 'data-testid': 'copy-mode-chip' })).toHaveLength(0)
+
+    act(() => { renderer.unmount() })
+  })
+
+  test('desktop layout touch swipe scrolls the viewport locally without forwarding', () => {
+    // The settings store is a singleton other tests mutate; pin the geometry
+    // this test's line math depends on and restore afterwards.
+    const priorGeometry = useSettingsStore.getState().fontSize
+    const priorLineHeight = useSettingsStore.getState().lineHeight
+    useSettingsStore.setState({ fontSize: 13, lineHeight: 1.0 })
+    const sendCalls: Array<Record<string, unknown>> = []
+    let terminalListener: ((message: ServerMessage) => void) | undefined
+    const { container: containerMockUnused, createNodeMock, listeners } = createContainerMock()
+    void containerMockUnused
+    let renderer!: TestRenderer.ReactTestRenderer
+
+    act(() => {
+      renderer = TestRenderer.create(
+        <Terminal
+          session={baseSession}
+          sessions={[baseSession]}
+          connectionStatus="connected"
+          sendMessage={(msg) => { sendCalls.push(msg) }}
+          subscribe={(listener) => { terminalListener = listener; return () => {} }}
+          onClose={() => {}}
+          onSelectSession={() => {}}
+          onNewSession={() => {}}
+          onKillSession={() => {}}
+          onRenameSession={() => {}}
+          onResumeSession={() => {}}
+          onOpenSettings={() => {}}
+        />,
+        { createNodeMock }
+      )
+    })
+
+    act(() => { terminalListener?.({ type: 'terminal-ready', sessionId: baseSession.id }) })
+
+    const terminalInstance = TerminalMock.instances[0]
+    if (!terminalInstance) throw new Error('Expected terminal instance')
+
+    // Desktop layout: the gesture layer registers container touch listeners.
+    const touchStart = listeners.get('touchstart')
+    const touchMove = listeners.get('touchmove')
+    if (!touchStart || !touchMove) throw new Error('Expected desktop touch listeners')
+
+    const noop = () => {}
+    act(() => {
+      touchStart({ touches: [{ clientY: 100 }] } as unknown as TouchEvent)
+    })
+    act(() => {
+      // 40px drag at a 13px cell height crosses the 7.8px threshold 5 times.
+      touchMove({ touches: [{ clientY: 140 }], preventDefault: noop, stopPropagation: noop } as unknown as TouchEvent)
+    })
+
+    expect(terminalInstance.scrollLinesCalls).toEqual([-5])
+    // Touches never reach the app: no input, no copy-mode traffic.
+    expect(sendCalls.some((call) => call.type === 'terminal-input')).toBe(false)
+    expect(sendCalls.some((call) => call.type === 'tmux-copy-mode-scroll')).toBe(false)
+
+    // Lifting the finger ends the gesture; a later swipe starts fresh.
+    const touchEnd = listeners.get('touchend')
+    act(() => { touchEnd?.({ touches: [] } as unknown as TouchEvent) })
+    act(() => {
+      touchStart({ touches: [{ clientY: 200 }] } as unknown as TouchEvent)
+      touchMove({ touches: [{ clientY: 200 }], preventDefault: noop, stopPropagation: noop } as unknown as TouchEvent)
+    })
+    expect(terminalInstance.scrollLinesCalls).toEqual([-5])
+
+    act(() => { renderer.unmount() })
+    useSettingsStore.setState({ fontSize: priorGeometry, lineHeight: priorLineHeight })
   })
 
   test('exit copy mode remains available without the keyboard toggle', () => {

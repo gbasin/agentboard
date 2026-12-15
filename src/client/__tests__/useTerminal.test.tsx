@@ -2807,6 +2807,11 @@ describe('useTerminal', () => {
   })
 
   test('iOS swipe scrolls the visible pane locally and cancels momentum on session switch', async () => {
+    // The settings store is a singleton other tests mutate; pin the geometry
+    // this test's line math depends on and restore afterwards.
+    const priorGeometry = useSettingsStore.getState().fontSize
+    const priorLineHeight = useSettingsStore.getState().lineHeight
+    useSettingsStore.setState({ fontSize: 13, lineHeight: 1.0 })
     globalAny.navigator = {
       userAgent: 'iPhone',
       platform: 'iPhone',
@@ -2881,6 +2886,81 @@ describe('useTerminal', () => {
     } finally {
       Object.defineProperty(globalThis, 'performance', { configurable: true, value: originalPerformance })
       act(() => { renderer.unmount() })
+      useSettingsStore.setState({ fontSize: priorGeometry, lineHeight: priorLineHeight })
+    }
+  })
+
+  test('iOS swipe in copy mode sends tmux-copy-mode-scroll, not SGR', async () => {
+    const priorGeometry = useSettingsStore.getState().fontSize
+    const priorLineHeight = useSettingsStore.getState().lineHeight
+    useSettingsStore.setState({ fontSize: 13, lineHeight: 1.0 })
+    globalAny.navigator = {
+      userAgent: 'iPhone',
+      platform: 'iPhone',
+      maxTouchPoints: 5,
+      clipboard: { writeText: async () => {}, readText: async () => '' },
+    } as unknown as Navigator
+    const { container, dispatchEvent } = createContainerMock()
+    const sendCalls: Array<Record<string, unknown>> = []
+    const listeners: Array<(message: ServerMessage) => void> = []
+    const props = {
+      sessions: [terminalSession],
+      connectionStatus: 'connected' as const,
+      sendMessage: (message: Record<string, unknown>) => { sendCalls.push(message) },
+      subscribe: (listener: (message: ServerMessage) => void) => {
+        listeners.push(listener)
+        return () => {}
+      },
+      onClose: () => {},
+      onSelectSession: () => {},
+      onNewSession: () => {},
+      onKillSession: () => {},
+      onRenameSession: () => {},
+      onResumeSession: () => {},
+      onOpenSettings: () => {},
+    }
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(<TerminalComponent {...props} session={terminalSession} />, {
+        createNodeMock: () => container,
+      })
+    })
+    act(() => {
+      listeners[0]?.({ type: 'terminal-ready', sessionId: terminalSession.id })
+      listeners[0]?.({
+        type: 'tmux-copy-mode-status',
+        sessionId: terminalSession.id,
+        inCopyMode: true,
+        appMouse: false,
+      })
+    })
+    const scheduled: FrameRequestCallback[] = []
+    globalAny.requestAnimationFrame = callback => scheduled.push(callback)
+    globalAny.cancelAnimationFrame = () => {}
+    const terminal = TerminalMock.instances[0]
+    if (!terminal) throw new Error('Expected terminal instance')
+    terminal.scrollLinesCalls.length = 0
+    const handled = { preventDefault: () => {}, stopPropagation: () => {} }
+    const start = { clientX: 120, clientY: 100 }
+    try {
+      // Swipe down (finger toward the bottom edge): wheel delta negative →
+      // copy-mode scroll-up.
+      act(() => { dispatchEvent('touchstart', { touches: [start] }) })
+      act(() => {
+        dispatchEvent('touchmove', { touches: [{ clientX: 120, clientY: 140 }], ...handled })
+        dispatchEvent('touchend', { changedTouches: [{ clientX: 120, clientY: 140 }], ...handled })
+      })
+      const scrollCalls = sendCalls.filter((call) => call.type === 'tmux-copy-mode-scroll')
+      expect(scrollCalls.length).toBeGreaterThanOrEqual(1)
+      expect(scrollCalls.every((call) => (call as { lines: number }).lines < 0)).toBe(true)
+      // No local scroll and no SGR mouse forwarding inside copy mode.
+      expect(terminal.scrollLinesCalls).toEqual([])
+      expect(sendCalls.some((call) => call.type === 'terminal-input')).toBe(false)
+      // Swiping must not exit copy mode.
+      expect(sendCalls.some((call) => call.type === 'tmux-cancel-copy-mode')).toBe(false)
+    } finally {
+      act(() => { renderer.unmount() })
+      useSettingsStore.setState({ fontSize: priorGeometry, lineHeight: priorLineHeight })
     }
   })
 
