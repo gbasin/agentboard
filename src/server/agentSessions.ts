@@ -3,7 +3,10 @@ import path from 'node:path'
 import type { AgentSession, SessionMedia, SessionPullRequest } from '../shared/types'
 import { config } from './config'
 import type { AgentSessionRecord } from './db'
-import { getSessionPullRequests } from './prExtractor'
+import {
+  getSessionPullRequests,
+  getSessionPullRequestsTimed,
+} from './prExtractor'
 import { getSessionMedia, type ScannedMedia } from './mediaExtractor'
 import { getSubagentLogPaths } from './subagentLogs'
 
@@ -250,21 +253,53 @@ function scanMergedPullRequests(
   record: AgentSessionRecord,
   paths: string[]
 ): SessionPullRequest[] {
-  const seen = new Set<string>()
-  const prs: SessionPullRequest[] = []
+  const byUrl = new Map<
+    string,
+    {
+      pr: SessionPullRequest
+      timestampMs: number | null
+      pathIndex: number
+      seqIndex: number
+    }
+  >()
+  let hasTimestamp = false
   for (let i = 0; i < paths.length; i++) {
     // knownSize fast path applies only to the main log (index 0).
-    const found = getSessionPullRequests(
+    const found = getSessionPullRequestsTimed(
       paths[i],
       i === 0 ? record.lastKnownLogSize : undefined
     )
-    for (const pr of found) {
-      if (seen.has(pr.url)) continue
-      seen.add(pr.url)
-      prs.push(pr)
+    for (let j = 0; j < found.length; j++) {
+      const item = found[j]
+      if (item.timestampMs !== null) hasTimestamp = true
+      const existing = byUrl.get(item.pr.url)
+      if (existing) {
+        if (item.timestampMs !== null) {
+          existing.timestampMs =
+            existing.timestampMs === null
+              ? item.timestampMs
+              : Math.min(existing.timestampMs, item.timestampMs)
+        }
+        continue
+      }
+      byUrl.set(item.pr.url, {
+        pr: item.pr,
+        timestampMs: item.timestampMs,
+        pathIndex: i,
+        seqIndex: j,
+      })
     }
   }
-  return prs
+  const entries = [...byUrl.values()]
+  if (entries.length > 1 && hasTimestamp) {
+    entries.sort(
+      (a, b) =>
+        (a.timestampMs ?? -Infinity) - (b.timestampMs ?? -Infinity) ||
+        a.pathIndex - b.pathIndex ||
+        a.seqIndex - b.seqIndex
+    )
+  }
+  return entries.map((entry) => entry.pr)
 }
 
 export interface ToAgentSessionOptions {

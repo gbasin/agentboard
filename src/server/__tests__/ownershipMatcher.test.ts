@@ -75,11 +75,24 @@ test('rejects wrong provider, exec and transcript identities', () => {
 })
 
 test('does not undo stop or wake intent on either session', () => {
-  for (const id of ['old', 'new']) for (const patch of [{ isHibernating: true }, { wakeStartedAt: '2026-10-18' }]) {
+  for (const patch of [{ isHibernating: true }, { wakeStartedAt: '2026-10-18' }]) {
     const f = fixture(); f.insert(); f.insert('old', { currentWindow: 'ab:@1' }); f.windows[0].agentSessionId = 'old'
-    f.db.updateSession(id, patch); f.matcher.accept(f.result, f.windows[0])
+    f.db.updateSession('new', patch); f.matcher.accept(f.result, f.windows[0])
     expect(f.db.getSessionByWindow('ab:@1')?.sessionId).toBe('old')
   }
+  const f = fixture(); f.insert(); f.insert('old', { currentWindow: 'ab:@1' }); f.windows[0].agentSessionId = 'old'
+  f.db.updateSession('old', { wakeStartedAt: '2026-10-18' }); f.matcher.accept(f.result, f.windows[0])
+  expect(f.db.getSessionByWindow('ab:@1')?.sessionId).toBe('old')
+})
+
+test('switches an active woken session that still carries the hibernate marker', () => {
+  const f = fixture(); f.insert('new', { isHibernating: false }); f.insert('old', { currentWindow: 'ab:@1', isHibernating: true })
+  f.windows[0].agentSessionId = 'old'
+  f.matcher.accept(f.result, f.windows[0])
+  expect(f.db.getSessionByWindow('ab:@1')?.sessionId).toBe('new')
+  expect(f.db.getSessionById('old')?.currentWindow).toBeNull()
+  expect(f.db.getSessionById('old')?.isHibernating).toBe(false)
+  expect(f.changed).toEqual([['new', 'ab:@1', 'old']])
 })
 
 test('database changes ahead of registry invalidate the probe', () => {

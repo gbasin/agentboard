@@ -370,4 +370,123 @@ describe('getMergedPullRequests', () => {
       { url: prUrl, repo: 'acme/widgets', number: 5 },
     ])
   })
+
+  test('orders merged main and subagent PRs chronologically by record timestamp', async () => {
+    const logPath = path.join(tempRoot, 'sess-11.jsonl')
+    await fs.writeFile(
+      logPath,
+      JSON.stringify({
+        type: 'pr-link',
+        prNumber: 7094,
+        prUrl: 'https://github.com/acme/widgets/pull/7094',
+        timestamp: '2026-12-13T13:34:15.819Z',
+      }) + '\n'
+    )
+    const subDir = path.join(tempRoot, 'sess-11', 'subagents')
+    await fs.mkdir(subDir, { recursive: true })
+    await fs.writeFile(
+      path.join(subDir, 'agent-z.jsonl'),
+      [
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: '2026-12-09T19:48:00.000Z',
+          message: { content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'gh pr create --fill' } }] },
+        }),
+        JSON.stringify({
+          type: 'user',
+          timestamp: '2026-12-09T19:48:06.776Z',
+          message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'https://github.com/acme/widgets/pull/6652' }] },
+        }),
+      ].join('\n') + '\n'
+    )
+    await fs.writeFile(
+      path.join(subDir, 'agent-m.jsonl'),
+      [
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: '2026-12-11T01:10:00.000Z',
+          message: { content: [{ type: 'tool_use', id: 'tu2', name: 'Bash', input: { command: 'gh pr create --fill' } }] },
+        }),
+        JSON.stringify({
+          type: 'user',
+          timestamp: '2026-12-11T01:10:23.771Z',
+          message: { content: [{ type: 'tool_result', tool_use_id: 'tu2', content: 'https://github.com/acme/widgets/pull/6856' }] },
+        }),
+      ].join('\n') + '\n'
+    )
+
+    const record = makeRecord({ logFilePath: logPath, sessionId: 'sess-11' })
+    expect(getMergedPullRequests(record).map((pr) => pr.number)).toEqual([6652, 6856, 7094])
+  })
+
+  test('uses earliest timestamp when a PR appears in both subagent and main logs', async () => {
+    const logPath = path.join(tempRoot, 'sess-12.jsonl')
+    await fs.writeFile(
+      logPath,
+      [
+        JSON.stringify({
+          type: 'pr-link',
+          prNumber: 20,
+          prUrl: 'https://github.com/acme/widgets/pull/20',
+          timestamp: '2026-12-10T02:00:00.000Z',
+        }),
+        JSON.stringify({
+          type: 'pr-link',
+          prNumber: 10,
+          prUrl: 'https://github.com/acme/widgets/pull/10',
+          timestamp: '2026-12-10T03:00:00.000Z',
+        }),
+      ].join('\n') + '\n'
+    )
+    const subDir = path.join(tempRoot, 'sess-12', 'subagents')
+    await fs.mkdir(subDir, { recursive: true })
+    await fs.writeFile(
+      path.join(subDir, 'agent-a.jsonl'),
+      [
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: '2026-12-10T01:00:00.000Z',
+          message: { content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'gh pr create --fill' } }] },
+        }),
+        JSON.stringify({
+          type: 'user',
+          timestamp: '2026-12-10T01:00:05.000Z',
+          message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'https://github.com/acme/widgets/pull/10' }] },
+        }),
+      ].join('\n') + '\n'
+    )
+
+    const record = makeRecord({ logFilePath: logPath, sessionId: 'sess-12' })
+    expect(getMergedPullRequests(record).map((pr) => pr.number)).toEqual([10, 20])
+  })
+
+  test('preserves scan order without timestamps and keeps untimestamped PRs behind newer timestamped ones', async () => {
+    const logPath = path.join(tempRoot, 'sess-13.jsonl')
+    await fs.writeFile(
+      logPath,
+      [
+        claudeBashToolUse('gh pr create --fill', 't1'),
+        claudeToolResult('https://github.com/acme/widgets/pull/1', 't1'),
+        JSON.stringify({
+          type: 'pr-link',
+          prNumber: 3,
+          prUrl: 'https://github.com/acme/widgets/pull/3',
+          timestamp: '2026-12-10T05:00:00.000Z',
+        }),
+      ].join('\n') + '\n'
+    )
+    const subDir = path.join(tempRoot, 'sess-13', 'subagents')
+    await fs.mkdir(subDir, { recursive: true })
+    await fs.writeFile(
+      path.join(subDir, 'agent-a.jsonl'),
+      [
+        claudeBashToolUse('gh pr create --fill', 't2'),
+        claudeToolResult('https://github.com/acme/widgets/pull/2', 't2'),
+      ].join('\n') + '\n'
+    )
+
+    const record = makeRecord({ logFilePath: logPath, sessionId: 'sess-13' })
+    // Untimestamped PRs stay in scan order (main 1, subagent 2) before timestamped PR 3.
+    expect(getMergedPullRequests(record).map((pr) => pr.number)).toEqual([1, 2, 3])
+  })
 })
