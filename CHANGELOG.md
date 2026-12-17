@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.49.5](https://github.com/gbasin/agentboard/compare/v0.49.4...v0.49.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* rebind woken sessions by ownership and order merged PRs by timestamp ([#657](https://github.com/gbasin/agentboard/issues/657)) ([2e8a75e](https://github.com/gbasin/agentboard/commit/2e8a75e2c493aec02ea02e76eb3b5ddc032a0725))
+
 ## [0.49.4](https://github.com/gbasin/agentboard/compare/v0.49.3...v0.49.4) (2026-12-11)
 
 
