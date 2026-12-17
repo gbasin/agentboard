@@ -741,7 +741,7 @@ describe('Terminal', () => {
     act(() => { renderer.unmount() })
   })
 
-  test('desktop layout touch swipe scrolls the viewport locally without forwarding', () => {
+  test('desktop layout touch swipe engages tmux copy mode without forwarding', () => {
     // The settings store is a singleton other tests mutate; pin the geometry
     // this test's line math depends on and restore afterwards.
     const priorGeometry = useSettingsStore.getState().fontSize
@@ -788,23 +788,25 @@ describe('Terminal', () => {
       touchStart({ touches: [{ clientY: 100 }] } as unknown as TouchEvent)
     })
     act(() => {
-      // 40px drag at a 13px cell height crosses the 7.8px threshold 5 times.
+      // A 40px drag engages copy mode on the first gesture: the enter
+      // request and its status check go out, no local viewport scroll.
       touchMove({ touches: [{ clientY: 140 }], preventDefault: noop, stopPropagation: noop } as unknown as TouchEvent)
     })
 
-    expect(terminalInstance.scrollLinesCalls).toEqual([-5])
-    // Touches never reach the app: no input, no copy-mode traffic.
+    expect(terminalInstance.scrollLinesCalls).toEqual([])
+    expect(sendCalls.some((call) => call.type === 'tmux-enter-copy-mode')).toBe(true)
+    // Touches never reach the app: no input, no SGR wheel.
     expect(sendCalls.some((call) => call.type === 'terminal-input')).toBe(false)
     expect(sendCalls.some((call) => call.type === 'tmux-copy-mode-scroll')).toBe(false)
 
-    // Lifting the finger ends the gesture; a later swipe starts fresh.
+    // Lifting the finger ends the gesture; a later swipe starts fresh (and
+    // engages again — idempotent while already in copy mode).
     const touchEnd = listeners.get('touchend')
     act(() => { touchEnd?.({ touches: [] } as unknown as TouchEvent) })
     act(() => {
       touchStart({ touches: [{ clientY: 200 }] } as unknown as TouchEvent)
       touchMove({ touches: [{ clientY: 200 }], preventDefault: noop, stopPropagation: noop } as unknown as TouchEvent)
     })
-    expect(terminalInstance.scrollLinesCalls).toEqual([-5])
 
     act(() => { renderer.unmount() })
     useSettingsStore.setState({ fontSize: priorGeometry, lineHeight: priorLineHeight })

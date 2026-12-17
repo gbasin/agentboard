@@ -672,23 +672,15 @@ export function useTerminal({
     const buf = terminal.buffer.active
     const atBottom = !buf || buf.viewportY + terminal.rows >= buf.length
     if (lines < 0) {
-      // Wheel-up reads history. The client buffer only holds the current
-      // screen plus the live tail (attach snapshots carry no pane history
-      // and mode state), so local scrolling runs out quickly: xterm clamps
-      // the viewport at the top and the wheel becomes an invisible no-op.
-      // When the wheel produces no movement, the pane's real history —
-      // which lives server-side in tmux — is engaged via copy mode; the
-      // banner then agrees with pane_in_mode and later wheels ride tmux's
-      // own scrolling.
-      const viewportBefore = buf ? buf.viewportY : 0
-      terminal.scrollLines(lines)
-      if ((terminal.buffer.active?.viewportY ?? viewportBefore) === viewportBefore) {
-        setTmuxCopyMode(true)
-        sendMessageRef.current({ type: 'tmux-enter-copy-mode', sessionId: session })
-        requestCopyModeCheck()
-        return
-      }
-      checkScrollPosition()
+      // Wheel-up reads the pane's REAL tmux scrollback: engage copy mode on
+      // the first gesture. The local xterm buffer only holds redraw frames
+      // for TUI sessions — scrolling those shows stale repaint fragments,
+      // not history. tmux copy mode renders the clean pane history for
+      // every session type, and wheels inside copy mode ride the
+      // tmux-copy-mode-scroll command path below.
+      setTmuxCopyMode(true)
+      sendMessageRef.current({ type: 'tmux-enter-copy-mode', sessionId: session })
+      requestCopyModeCheck()
       return
     }
     if (!atBottom) {
