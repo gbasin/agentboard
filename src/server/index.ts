@@ -914,6 +914,8 @@ const ownershipMatcher = config.ownershipMatching ? new OwnershipMatcher({
     if (live) registry.updateSession(live.id, {
       agentSessionId: sessionId, agentSessionName: record.displayName,
       logFilePath: record.logFilePath, lastUserMessage: record.lastUserMessage ?? undefined,
+      isHibernating: record.isHibernating,
+      ...metadataClient.get(record),
     })
     broadcast({ type: 'session-activated', session: toAgentSession(record), window })
     updateDormantAgentSessions()

@@ -26,6 +26,11 @@ import {
 
 export type { SessionPullRequest }
 
+export interface TimedPullRequest {
+  pr: SessionPullRequest
+  timestampMs: number | null
+}
+
 // After an id-less `gh pr create`, PR URLs in the next N lines are
 // attributed to that create. Id-based attribution (the common case for
 // Claude and Codex) does not expire within this window.
@@ -95,6 +100,7 @@ interface ScanState {
   windowRemaining: number
   seenUrls: Set<string>
   prs: SessionPullRequest[]
+  prTimestamps: (number | null)[]
 }
 
 // One read buffer shared by every scan. The scan is synchronous, so a single
@@ -124,6 +130,7 @@ function newScanState(logPath?: string): ScanState {
     windowRemaining: 0,
     seenUrls: new Set(),
     prs: [],
+    prTimestamps: [],
   }
 }
 
@@ -634,9 +641,10 @@ function collectCommandExecutionUrls(state: ScanState, line: string): void {
   const cmdText =
     typeof cmd === 'string' ? cmd : Array.isArray(cmd) ? cmd.join(' ') : null
   if (cmdText === null || !invokesGhPrCreate(cmdText)) return
+  const ts = entryTimestampMs(entry)
   for (const key of ['stdout', 'aggregated_output', 'formatted_output']) {
     const out = item[key]
-    if (typeof out === 'string' && out) collectUrls(state, out)
+    if (typeof out === 'string' && out) collectUrls(state, out, ts)
   }
 }
 
@@ -646,6 +654,41 @@ function collectCommandExecutionUrls(state: ScanState, line: string): void {
 // few hundred sessions. Copy anything that outlives the scan.
 function detach(text: string): string {
   return text.length === 0 ? '' : Buffer.from(text, 'utf8').toString('utf8')
+}
+
+function parseTimestampValue(value: unknown): number | null {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return null
+    return value < 1e12 ? value * 1000 : value
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const ms = Date.parse(value)
+    return Number.isFinite(ms) ? ms : null
+  }
+  return null
+}
+
+function entryTimestampMs(entry: Record<string, unknown> | null | undefined): number | null {
+  if (!entry || typeof entry !== 'object') return null
+  for (const key of ['timestamp', 'time', 'created_at', 'createdAt'] as const) {
+    const ms = parseTimestampValue(entry[key])
+    if (ms !== null) return ms
+  }
+  const msg = entry.message
+  if (msg && typeof msg === 'object' && !Array.isArray(msg)) {
+    return parseTimestampValue((msg as Record<string, unknown>).timestamp)
+  }
+  return null
+}
+
+function lineTimestampMs(line: string): number | null {
+  try {
+    const entry = JSON.parse(line) as unknown
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
+    return entryTimestampMs(entry as Record<string, unknown>)
+  } catch {
+    return null
+  }
 }
 
 // Claude Code writes self-contained `{"type":"pr-link",...}` entries when
@@ -662,14 +705,20 @@ function collectPrLink(state: ScanState, line: string): void {
   if (entry.type !== 'pr-link') return
   const url = entry.prUrl
   if (typeof url !== 'string') return
-  collectUrls(state, url)
+  collectUrls(state, url, entryTimestampMs(entry))
 }
 
-function collectUrls(state: ScanState, line: string): void {
+function collectUrls(
+  state: ScanState,
+  line: string,
+  timestampMs?: number | null
+): void {
+  let resolvedTs = timestampMs
   PR_URL_RE.lastIndex = 0
   let match: RegExpExecArray | null
   while ((match = PR_URL_RE.exec(line)) !== null) {
     if (state.seenUrls.has(match[0])) continue
+    if (resolvedTs === undefined) resolvedTs = lineTimestampMs(line)
     const url = detach(match[0])
     state.seenUrls.add(url)
     state.prs.push({
@@ -677,6 +726,7 @@ function collectUrls(state: ScanState, line: string): void {
       repo: detach(match[1]),
       number: Number(match[2]),
     })
+    state.prTimestamps.push(resolvedTs)
   }
 }
 
@@ -687,6 +737,7 @@ function processAntigravityCreate(state: ScanState, line: string): void {
   try {
     const step = JSON.parse(line)
     if (!step || typeof step !== 'object') return
+    const ts = entryTimestampMs(step as Record<string, unknown>)
     const task = backgroundCreateTask(step, invokesGhPrCreate)
     if (task) {
       if (state.backgroundCreates.size >= MAX_PENDING_IDS) {
@@ -695,13 +746,13 @@ function processAntigravityCreate(state: ScanState, line: string): void {
       }
       state.backgroundCreates.add(detach(task))
     }
-    for (const url of backgroundCreateUrls(step, state.backgroundCreates, state.logPath)) collectUrls(state, url)
+    for (const url of backgroundCreateUrls(step, state.backgroundCreates, state.logPath)) collectUrls(state, url, ts)
     if (step?.source !== 'MODEL' || !Number.isInteger(step.step_index) || step.status !== 'DONE') return
     if (expected === step.step_index && typeof step.content === 'string') {
-      if (step.type === 'RUN_COMMAND') collectUrls(state, step.content)
+      if (step.type === 'RUN_COMMAND') collectUrls(state, step.content, ts)
       if (step.type === 'GENERIC') {
         const output = /(?:^|\n)Command exited with code 0\.\r?\n\s*Command output:\r?\n([\s\S]*)/.exec(step.content)
-        if (output) collectUrls(state, output[1])
+        if (output) collectUrls(state, output[1], ts)
       }
       return
     }
@@ -711,7 +762,7 @@ function processAntigravityCreate(state: ScanState, line: string): void {
     const command = commandTextFromArgs(call.args?.CommandLine ?? call.arguments)
     if (command === null || !invokesGhPrCreate(command)) return
     if (step.type === 'PLANNER_RESPONSE') state.antigravityResultStep = step.step_index + 1
-    if (step.type === 'RUN_COMMAND' && typeof step.content === 'string') collectUrls(state, step.content)
+    if (step.type === 'RUN_COMMAND' && typeof step.content === 'string') collectUrls(state, step.content, ts)
   } catch { /* Ignore incomplete trajectory steps. */ }
 }
 
@@ -729,8 +780,9 @@ function collectAntigravityReceipt(state: ScanState, line: string): void {
   try {
     const step = JSON.parse(line)
     if (!step || typeof step !== 'object') return
+    const ts = entryTimestampMs(step as Record<string, unknown>)
     const urls = antigravityReceiptUrls(state.receipts, step, isAntigravityCreateCall, (command) => invokesGhPrCreate(command))
-    for (const url of urls) collectUrls(state, url)
+    for (const url of urls) collectUrls(state, url, ts)
   } catch { /* Ignore incomplete trajectory steps. */ }
 }
 
@@ -750,7 +802,9 @@ function processLine(state: ScanState, line: string): void {
   }
   if (line.includes('"CommandExecution"') && line.includes('pulls')) {
     try {
-      for (const url of restPrCompletionUrls(JSON.parse(line), invokesGhPrCreate)) collectUrls(state, url)
+      const entry = JSON.parse(line) as Record<string, unknown>
+      const ts = entryTimestampMs(entry)
+      for (const url of restPrCompletionUrls(entry, invokesGhPrCreate)) collectUrls(state, url, ts)
     } catch { /* Ignore malformed records. */ }
   }
   // Connector calls use exact parsed result IDs and structured MCP output;
@@ -759,7 +813,8 @@ function processLine(state: ScanState, line: string): void {
     try {
       const entry = JSON.parse(line)
       if (entry && typeof entry === 'object') {
-        for (const url of connectorCompletionUrls(entry)) collectUrls(state, url)
+        const ts = entryTimestampMs(entry as Record<string, unknown>)
+        for (const url of connectorCompletionUrls(entry)) collectUrls(state, url, ts)
         for (const id of connectorCreateIds(entry)) {
           if (state.connectorPending.size < MAX_PENDING_IDS) {
             state.connectorPending.set(id, PENDING_ID_TTL_LINES)
@@ -767,7 +822,7 @@ function processLine(state: ScanState, line: string): void {
         }
         for (const result of connectorResults(entry)) {
           if (!state.connectorPending.delete(result.id)) continue
-          for (const url of result.urls) collectUrls(state, url)
+          for (const url of result.urls) collectUrls(state, url, ts)
         }
       }
     } catch { /* Ignore incomplete or malformed records. */ }
@@ -896,22 +951,14 @@ export function extractPullRequests(content: string): SessionPullRequest[] {
   return state.prs
 }
 
-/**
- * Return the PRs created in the given agent log file.
- * Incremental: re-reads only bytes appended since the last call. Always stat
- * the file: a caller-provided size cannot identify equal-size rewrites.
- */
-export function getSessionPullRequests(
-  logPath: string,
-  _knownSize?: number | null
-): SessionPullRequest[] {
+function scanLogState(logPath: string): ScanState | null {
   let state = scanCache.get(logPath)
 
   let stat: fs.Stats
   try {
     stat = fs.statSync(logPath)
   } catch {
-    return EMPTY_RESULT
+    return null
   }
 
   if (state && (
@@ -933,7 +980,7 @@ export function getSessionPullRequests(
     scanCache.set(logPath, state)
   }
   if (stat.size === state.offset && stat.mtimeMs === state.mtimeMs) {
-    return state.prs.length ? state.prs.slice() : EMPTY_RESULT
+    return state
   }
 
   let fd: number | null = null
@@ -966,7 +1013,31 @@ export function getSessionPullRequests(
     }
   }
 
-  return state.prs.length ? state.prs.slice() : EMPTY_RESULT
+  return state
+}
+
+/**
+ * Return the PRs created in the given agent log file.
+ * Incremental: re-reads only bytes appended since the last call. Always stat
+ * the file: a caller-provided size cannot identify equal-size rewrites.
+ */
+export function getSessionPullRequests(
+  logPath: string,
+  _knownSize?: number | null
+): SessionPullRequest[] {
+  const state = scanLogState(logPath)
+  return state && state.prs.length ? state.prs.slice() : EMPTY_RESULT
+}
+
+/** Return the PRs created in the given agent log file along with entry timestamps. */
+export function getSessionPullRequestsTimed(
+  logPath: string,
+  _knownSize?: number | null
+): TimedPullRequest[] {
+  const state = scanLogState(logPath)
+  return state && state.prs.length
+    ? state.prs.map((pr, i) => ({ pr, timestampMs: state.prTimestamps[i] ?? null }))
+    : []
 }
 
 /** Test helper: drop cached scan state. */

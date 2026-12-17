@@ -47,8 +47,11 @@ export class OwnershipMatcher {
       || (result.transcript && target.logFilePath !== result.transcript)
       || (target.currentWindow && target.currentWindow !== result.window)) return
     if (current?.sessionId === target.sessionId) return
-    // Do not undo a requested stop/wake while its asynchronous lifecycle runs.
-    if (target.isHibernating || target.wakeStartedAt || current?.isHibernating || current?.wakeStartedAt) return
+    // Do not claim a dormant hibernating row or interrupt an in-flight wake.
+    // Active rows keep `isHibernating = true` after waking from hibernation
+    // (`claimCurrentWindow` preserves the marker) while hibernate itself runs
+    // synchronously, so `current.isHibernating` is not an in-flight stop.
+    if (target.isHibernating || target.wakeStartedAt || current?.wakeStartedAt) return
     const changed = db.db.transaction(() => {
       if (current) db.orphanSession(current.sessionId, { hibernate: false })
       const claimed = db.claimCurrentWindow(target.sessionId, result.window, {
