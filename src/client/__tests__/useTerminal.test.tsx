@@ -400,6 +400,7 @@ function TerminalHarness(props: {
   onPasteError?: (message: string) => void
   onDeferredInput?: (data: string, kind: 'typing' | 'paste') => void
   deferInput?: boolean
+  stickyCtrlRef?: { current: { active: boolean; at: number } }
 }) {
   const { containerRef, isTmuxCopyMode } = useTerminal({
     ...props,
@@ -2808,6 +2809,173 @@ describe('useTerminal', () => {
     act(() => {
       renderer.unmount()
     })
+  })
+
+  test('sticky quick-key ctrl applies to IME onData and consumes on use', async () => {
+    globalAny.navigator = {
+      userAgent: 'Chrome',
+      platform: 'MacIntel',
+      maxTouchPoints: 0,
+      clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') },
+    } as unknown as Navigator
+
+    const sendCalls: Array<Record<string, unknown>> = []
+    const listeners: Array<(message: ServerMessage) => void> = []
+    const stickyCtrl = { current: { active: false, at: 0 } }
+    const { container } = createContainerMock()
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1"
+          tmuxTarget="agentboard:@1"
+          sendMessage={(message) => { sendCalls.push(message) }}
+          subscribe={(listener) => {
+            listeners.push(listener); listener({ type: 'terminal-ready', sessionId: 'session-1' })
+            return () => {}
+          }}
+          theme={{ background: '#000' }}
+          fontSize={12}
+          stickyCtrlRef={stickyCtrl}
+        />,
+        { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+
+    const terminal = TerminalMock.instances[0]
+    if (!terminal) throw new Error('Expected terminal instance')
+
+    // Tap ctrl on the quick-keys bar: sticky arms with a fresh timestamp.
+    act(() => {
+      stickyCtrl.current = { active: true, at: Date.now() }
+      terminal.emitData('c')
+    })
+
+    // ctrl+c → control char; the sticky consumed itself.
+    const inputs = () => sendCalls.filter((call) => call.type === 'terminal-input')
+    expect(inputs()).toEqual([{
+      type: 'terminal-input',
+      sessionId: 'session-1',
+      data: '\x03',
+    }])
+
+    act(() => { terminal.emitData('c') })
+    expect(inputs()).toEqual([
+      { type: 'terminal-input', sessionId: 'session-1', data: '\x03' },
+      { type: 'terminal-input', sessionId: 'session-1', data: 'c' },
+    ])
+    expect(stickyCtrl.current.active).toBe(false)
+
+    act(() => { renderer.unmount() })
+  })
+
+  test('sticky ctrl applies to the first character of a fresh IME burst', async () => {
+    globalAny.navigator = {
+      userAgent: 'Chrome',
+      platform: 'MacIntel',
+      maxTouchPoints: 0,
+      clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') },
+    } as unknown as Navigator
+
+    const sendCalls: Array<Record<string, unknown>> = []
+    const listeners: Array<(message: ServerMessage) => void> = []
+    const stickyCtrl = { current: { active: false, at: 0 } }
+    const { container } = createContainerMock()
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1"
+          tmuxTarget="agentboard:@1"
+          sendMessage={(message) => { sendCalls.push(message) }}
+          subscribe={(listener) => {
+            listeners.push(listener); listener({ type: 'terminal-ready', sessionId: 'session-1' })
+            return () => {}
+          }}
+          theme={{ background: '#000' }}
+          fontSize={12}
+          stickyCtrlRef={stickyCtrl}
+        />,
+        { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+
+    const terminal = TerminalMock.instances[0]
+    if (!terminal) throw new Error('Expected terminal instance')
+    act(() => { listeners[0]?.({ type: 'terminal-ready', sessionId: 'session-1' }) })
+    sendCalls.length = 0
+
+    act(() => {
+      stickyCtrl.current = { active: true, at: Date.now() }
+      terminal.emitData('cba') // IME burst: ctrl applies to the first char only
+    })
+
+    expect(sendCalls.filter((call) => call.type === 'terminal-input')).toEqual([{
+      type: 'terminal-input',
+      sessionId: 'session-1',
+      data: '\x03ba',
+    }])
+    expect(stickyCtrl.current.active).toBe(false)
+
+    act(() => { renderer.unmount() })
+  })
+
+  test('stale sticky ctrl passes IME input through untouched', async () => {
+    globalAny.navigator = {
+      userAgent: 'Chrome',
+      platform: 'MacIntel',
+      maxTouchPoints: 0,
+      clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') },
+    } as unknown as Navigator
+
+    const sendCalls: Array<Record<string, unknown>> = []
+    const listeners: Array<(message: ServerMessage) => void> = []
+    const stickyCtrl = { current: { active: false, at: 0 } }
+    const { container } = createContainerMock()
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1"
+          tmuxTarget="agentboard:@1"
+          sendMessage={(message) => { sendCalls.push(message) }}
+          subscribe={(listener) => {
+            listeners.push(listener); listener({ type: 'terminal-ready', sessionId: 'session-1' })
+            return () => {}
+          }}
+          theme={{ background: '#000' }}
+          fontSize={12}
+          stickyCtrlRef={stickyCtrl}
+        />,
+        { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+
+    const terminal = TerminalMock.instances[0]
+    if (!terminal) throw new Error('Expected terminal instance')
+    act(() => { listeners[0]?.({ type: 'terminal-ready', sessionId: 'session-1' }) })
+    sendCalls.length = 0
+
+    act(() => {
+      stickyCtrl.current = { active: true, at: Date.now() - 3000 } // stale
+      terminal.emitData('c')
+    })
+
+    expect(sendCalls.filter((call) => call.type === 'terminal-input')).toEqual([{
+      type: 'terminal-input',
+      sessionId: 'session-1',
+      data: 'c',
+    }])
+    // Stale input leaves the sticky armed (fresh input still gets ctrl).
+    expect(stickyCtrl.current.active).toBe(true)
+
+    act(() => { renderer.unmount() })
   })
 
   test('iOS swipe engages tmux copy mode and cancels momentum on session switch', async () => {

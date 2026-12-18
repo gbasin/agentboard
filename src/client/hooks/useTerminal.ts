@@ -20,6 +20,7 @@ import { installMobileAutocorrect } from '../utils/mobileAutocorrect'
 import { clipboardFiles } from '../utils/browserFiles'
 import { setAppOwnsMouse } from '../utils/iosSelection'
 import { terminalMouseCell } from '../utils/terminalMouseCell'
+import { applyCtrlModifier, STICKY_CTRL_FRESH_MS } from '../utils/ctrlModifier'
 
 // Module-level snapshot cache: sessionId → serialized terminal content.
 // Survives component remounts and avoids stale-closure issues in effects.
@@ -344,6 +345,9 @@ interface UseTerminalOptions {
   /** Keep new text in an existing review draft even after transport recovery. */
   deferInput?: boolean
   onScrollChange?: (isAtBottom: boolean) => void
+  /** Caller-owned mirror of the sticky quick-key Ctrl; lets tests (and the
+   * Terminal boundary) drive the onData modifier application directly. */
+  stickyCtrlRef?: { current: { active: boolean; at: number } }
 }
 
 export function useTerminal({
@@ -367,6 +371,7 @@ export function useTerminal({
   onPasteError,
   onDeferredInput,
   deferInput = false,
+  stickyCtrlRef: stickyCtrlExternal,
 }: UseTerminalOptions) {
   const previewSession = useRef({ sessionId, agentType, agentSessionId })
   previewSession.current = { sessionId, agentType, agentSessionId }
@@ -402,6 +407,10 @@ export function useTerminal({
 
   // Wheel event handling for tmux scrollback
   const wheelAccumRef = useRef<number>(0)
+  // Sticky quick-key Ctrl, mirrored from TerminalControls' lifted state: the
+  // Android IME path delivers letters through onData without key events, so
+  // the modifier must be readable here. `at` gates a freshness window.
+  const stickyCtrlRef = stickyCtrlExternal ?? useRef<{ active: boolean; at: number }>({ active: false, at: 0 })
   const inTmuxCopyModeRef = useRef<boolean>(false)
   const [isTmuxCopyMode, setIsTmuxCopyMode] = useState(false)
   const appMouseRef = useRef<boolean>(false)
@@ -622,6 +631,12 @@ export function useTerminal({
 
     checkScrollPosition()
   }, [checkScrollPosition, writeTerminal])
+
+  // Sticky quick-key Ctrl bridge: Terminal.tsx owns the lifted UI state and
+  // mirrors every change here so the onData path can apply/consume it.
+  const setStickyCtrl = useCallback((active: boolean) => {
+    stickyCtrlRef.current = active ? { active: true, at: Date.now() } : { active: false, at: 0 }
+  }, [])
 
   // Request tmux copy-mode status from server (debounced)
   const requestCopyModeCheck = useCallback(() => {
@@ -1296,6 +1311,19 @@ export function useTerminal({
         const isMouseSequence = /^\x1b\[(<[\d;]+[Mm]|[\d;]+M|M[\x20-\xff]{3})$/.test(data)
         if (inTmuxCopyModeRef.current && isMouseSequence) {
           return // Drop mouse event, let xterm handle selection locally
+        }
+
+        // Sticky quick-key Ctrl: Android IMEs deliver letters as composition
+        // without key events. Apply the modifier to the first character of
+        // fresh input and consume it (matches the toolbar's consume-on-use);
+        // stale or non-matching input passes through untouched.
+        const sticky = stickyCtrlRef.current
+        if (sticky.active && Date.now() - sticky.at <= STICKY_CTRL_FRESH_MS) {
+          const { output, consumeCtrl } = applyCtrlModifier(data.slice(0, 1), true)
+          if (consumeCtrl) {
+            stickyCtrlRef.current = { active: false, at: 0 }
+            data = output + data.slice(1)
+          }
         }
 
         // If we scrolled in tmux copy-mode, exit it before sending keyboard input
@@ -2148,6 +2176,7 @@ export function useTerminal({
 
   return {
     resetNativeInput,
+    setStickyCtrl,
     containerRef,
     terminalRef,
     searchAddonRef,

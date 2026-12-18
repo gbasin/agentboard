@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
+import { useState } from 'react'
 import TerminalControls from '../components/TerminalControls'
 
 const originalDocument = globalThis.document
@@ -13,14 +14,23 @@ afterEach(() => {
   globalThis.window = originalWindow
 })
 
+function ControlsFixture(props: { onSendKey: (key: string) => void; session: string; disabled: boolean }) {
+  const [ctrlActive, setCtrlActive] = useState(false)
+  return (
+    <TerminalControls ctrlActive={ctrlActive} setCtrlActive={setCtrlActive}
+      onSendKey={props.onSendKey} sessions={[]}
+      currentSessionId={props.session} onSelectSession={() => {}} disabled={props.disabled} />
+  )
+}
+
 function setup() {
   const doc = new EventTarget()
   globalThis.document = doc as unknown as Document
   globalThis.window = new EventTarget() as unknown as Window & typeof globalThis
   const sent: string[] = []
+  // ctrlActive is lifted; the fixture owns it so the toggle sticks.
   const render = (session = 'one', disabled = false) => (
-    <TerminalControls onSendKey={key => sent.push(key)} sessions={[]}
-      currentSessionId={session} onSelectSession={() => {}} disabled={disabled} />
+    <ControlsFixture onSendKey={key => sent.push(key)} session={session} disabled={disabled} />
   )
   act(() => { renderer = TestRenderer.create(render()) })
   const shift = (active: boolean) => {

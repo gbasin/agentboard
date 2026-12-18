@@ -12,6 +12,7 @@ import { ClipboardIcon, CornerDownLeftIcon, DeleteIcon, TextInputIcon } from './
 import { ICON_SIZE, KEY_ICON_STROKE } from './controlStyles'
 import ArrowKeys from './ArrowKeys'
 import NumPad from './NumPad'
+import { applyCtrlModifier } from '../utils/ctrlModifier'
 import QuickKeyRow from './QuickKeyRow'
 import { isIOSDevice } from '../utils/device'
 import PasteStatus from './PasteStatus'
@@ -27,6 +28,12 @@ interface SessionInfo {
 
 interface TerminalControlsProps {
   onSendKey: (key: string) => void
+  /** Sticky Ctrl state lifted to the Terminal boundary so the soft-keyboard
+   * (IME) onData path in useTerminal can honor it too. */
+  /** Sticky Ctrl state lifted to the Terminal boundary so the soft-keyboard
+   * (IME) onData path in useTerminal can honor it too. */
+  ctrlActive?: boolean
+  setCtrlActive?: (next: boolean) => void
   /**
    * Deliver pasted text as an explicit paste (bracketed via tmux) instead of raw
    * keystrokes, so multi-line content isn't auto-submitted line-by-line. Falls
@@ -103,21 +110,6 @@ function triggerHaptic() {
  * Converts A-Z to Ctrl+A through Ctrl+Z (0x01-0x1A).
  * Other characters pass through unchanged.
  */
-function applyCtrlModifier(
-  input: string,
-  ctrlActive: boolean
-): { output: string; consumeCtrl: boolean } {
-  if (!ctrlActive || input.length !== 1) {
-    return { output: input, consumeCtrl: false }
-  }
-  const code = input.toUpperCase().charCodeAt(0)
-  if (code >= 65 && code <= 90) {
-    return { output: String.fromCharCode(code - 64), consumeCtrl: true }
-  }
-  // Non-letter characters pass through unchanged but consume ctrl
-  return { output: input, consumeCtrl: true }
-}
-
 const statusDot: Record<Session['status'], string> = {
   working: 'bg-working',
   waiting: 'bg-waiting',
@@ -130,6 +122,8 @@ export default function TerminalControls({
   onPasteText,
   onPasteImage,
   disabled = false,
+  ctrlActive = false,
+  setCtrlActive = () => {},
   sessions,
   currentSessionId,
   agentType,
@@ -143,7 +137,7 @@ export default function TerminalControls({
 }: TerminalControlsProps) {
   const browserPaste = useBrowserPaste({ sessionId: currentSessionId, disabled, fileUploadsAllowed, agentType,
     onPasteText: onPasteText ?? onSendKey, onPasteImage: onPasteImage ?? onSendKey, onRefocus })
-  const [ctrlActive, setCtrlActive] = useState(false)
+
   const [shiftActive, setShiftActive] = useState(false)
   const shiftRef = useKeyboardShift(currentSessionId, disabled)
   const lastTouchTimeRef = useRef(0)

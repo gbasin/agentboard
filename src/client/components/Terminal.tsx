@@ -196,6 +196,7 @@ export default function Terminal({
     isTmuxCopyMode,
     appMouseRef,
     setTmuxCopyMode,
+    setStickyCtrl,
     sendWheelScroll,
     isSwitching,
     isInputReady,
@@ -226,6 +227,15 @@ export default function Terminal({
       setShowScrollButton(!isAtBottom)
     },
   })
+
+  // Sticky quick-key Ctrl lives here so both input paths see it: the
+  // toolbar keys render from the state, and useTerminal's onData (IME)
+  // path reads a mirrored ref updated by the wrapped setter.
+  const [ctrlActive, setCtrlActiveState] = useState(false)
+  const setCtrlActive = useCallback((next: boolean) => {
+    setCtrlActiveState(next)
+    setStickyCtrl(next)
+  }, [setStickyCtrl])
 
   resetNativeInputRef.current = resetNativeInput
   const snapshot = useTerminalSnapshot({ sessionId: session?.id ?? null, sendMessage, subscribe })
@@ -1717,6 +1727,8 @@ export default function Terminal({
       {/* Mobile control strip */}
       {session && (
         <TerminalControls
+          ctrlActive={ctrlActive}
+          setCtrlActive={setCtrlActive}
           onSendKey={handleSendKey}
           onPasteText={handlePasteText}
           onPasteImage={handlePasteImage}

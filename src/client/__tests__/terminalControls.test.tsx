@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
+import { useState } from 'react'
 import NumPad from '../components/NumPad'
 
 const globalAny = globalThis as typeof globalThis & {
@@ -99,14 +100,22 @@ describe('TerminalControls', () => {
 
     const sent: string[] = []
 
-    const renderer = TestRenderer.create(
-      <TerminalControls
-        onSendKey={(key) => sent.push(key)}
-        sessions={[{ id: 'session-1', name: 'alpha', status: 'working' }]}
-        currentSessionId="session-1"
-        onSelectSession={() => {}}
-      />
-    )
+    // ctrlActive is lifted; the fixture owns it so the toggle round-trips.
+    function ControlsFixture() {
+      const [ctrlActive, setCtrlActive] = useState(false)
+      return (
+        <TerminalControls
+          ctrlActive={ctrlActive}
+          setCtrlActive={setCtrlActive}
+          onSendKey={(key) => sent.push(key)}
+          sessions={[{ id: 'session-1', name: 'alpha', status: 'working' }]}
+          currentSessionId="session-1"
+          onSelectSession={() => {}}
+        />
+      )
+    }
+
+    const renderer = TestRenderer.create(<ControlsFixture />)
 
     const ctrlButton = renderer.root.findAllByType('button').find(
       (button) => button.props.children === 'ctrl'
