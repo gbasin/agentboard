@@ -120,6 +120,19 @@ function OmpIcon({ className }: { className?: string }) {
   )
 }
 
+function KimiIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M16.5 3A9 9 0 0 0 16.5 21A11 11 0 0 1 16.5 3Z" />
+    </svg>
+  )
+}
+
 type IconComponent = ({ className }: { className?: string }) => JSX.Element
 
 /** Prefix patterns mapped to icons - order matters, first match wins */
@@ -128,6 +141,7 @@ const iconPrefixes: [string, IconComponent][] = [
   ['codex', OpenAIIcon],
   ['antigravity', AntigravityIcon],
   ['agy', AntigravityIcon],
+  ['kimi', KimiIcon],
   ['omp', OmpIcon],
   ['pi', PiIcon],
   ['devin', DevinIcon],

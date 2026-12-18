@@ -6,7 +6,7 @@ import { activitySnapshot, newActivityState, reduceActivity } from '../activityR
 import { SessionActivityTracker } from '../sessionActivity'
 import { clearSubagentLogCaches, registerCodexSubagent } from '../subagentLogs'
 import { SessionRegistry } from '../SessionRegistry'
-import type { Session } from '../../shared/types'
+import type { AgentType, Session } from '../../shared/types'
 
 const FULL_RANK_FOR_TESTS = 30 * 1000
 
@@ -17,7 +17,7 @@ const line = (e: object) => JSON.stringify({ timestamp: new Date().toISOString()
 const event = (type: string, turn = 't1') => ({ type: 'event_msg', payload: { type, turn_id: turn } })
 const item = (type: string, id: string, name?: string) => ({ type: 'response_item', payload: { type, call_id: id, name } })
 const claudeTool = (id: string, name: string) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input: { secret: 'must not escape' } }] } })
-function session(kind: 'claude' | 'codex', log: string): Session {
+function session(kind: AgentType, log: string): Session {
   return { id: 'test:@1', name: 'test', tmuxWindow: 'test:@1', projectPath: dir, status: 'waiting', lastActivity: '', createdAt: '', source: 'managed', agentType: kind, agentSessionId: 'parent', logFilePath: log }
 }
 
@@ -513,4 +513,46 @@ test('Antigravity tracks pending tools until each indexed result completes', () 
   apply(4, 'PLANNER_RESPONSE')
   apply(5, 'OTHER')
   expect(activitySnapshot(state)).toMatchObject({ phase: 'idle', tools: [], updatedAt: '2026-11-01T12:00:00Z' })
+})
+
+test('Kimi activity reduces turn lifecycle, tools, interactions, interrupts, and subagents', async () => {
+  const state = newActivityState()
+  const apply = (event: Record<string, unknown>) => reduceActivity(state, event, 'kimi')
+
+  apply({ type: 'turn.prompt', time: 1790157601 })
+  expect(state.phase).toBe('model')
+
+  apply({ type: 'context.append_loop_event', time: '2026-09-23T10:00:02Z', event: { type: 'tool.call', toolCallId: 'c1', name: 'Bash' } })
+  expect(activitySnapshot(state)).toMatchObject({ phase: 'tool', tools: ['Bash'], updatedAt: '2026-09-23T10:00:02Z' })
+
+  apply({ type: 'interaction.request', requestId: 'req-1', time: '2026-09-23T10:00:03Z' })
+  apply({ type: 'interaction.resolved', requestId: 'req-1', time: '2026-09-23T10:00:04Z' })
+  expect(state.phase).toBe('tool')
+
+  apply({ type: 'context.append_loop_event', time: '2026-09-23T10:00:05Z', event: { type: 'tool.result', toolCallId: 'c1' } })
+  expect(state.phase).toBe('model')
+
+  apply({ type: 'turn.ended', time: '2026-09-23T10:00:06Z' })
+  expect(activitySnapshot(state)).toMatchObject({ phase: 'idle', label: 'Turn finished' })
+
+  apply({ type: 'turn.cancel', time: '2026-09-23T10:00:07Z' })
+  expect(activitySnapshot(state)).toMatchObject({ phase: 'idle', label: 'Interrupted', updatedAt: '2026-09-23T10:00:07Z' })
+
+  const origKimi = process.env.KIMI_CODE_HOME
+  process.env.KIMI_CODE_HOME = path.join(dir, 'kimi-home')
+  try {
+    const sessDir = path.join(process.env.KIMI_CODE_HOME, 'sessions', 'wd_1', 'sess_k1', 'agents')
+    const mainLog = path.join(sessDir, 'main', 'wire.jsonl')
+    const subLog = path.join(sessDir, 'agent-0', 'wire.jsonl')
+    await fs.mkdir(path.dirname(mainLog), { recursive: true })
+    await fs.mkdir(path.dirname(subLog), { recursive: true })
+    const now = new Date().toISOString()
+    await fs.writeFile(mainLog, line({ type: 'turn.prompt', time: now }))
+    await fs.writeFile(subLog, line({ type: 'context.append_loop_event', time: now, event: { type: 'tool.call', toolCallId: 'c2', name: 'Read' } }))
+    const [enriched] = await new SessionActivityTracker().enrich([{ ...session('kimi', mainLog), agentSessionId: 'sess_k1' }])
+    expect(enriched.activity?.subagents[0]).toMatchObject({ id: 'agent-0', name: 'agent-0', activity: { phase: 'tool', tools: ['Read'] } })
+  } finally {
+    if (origKimi === undefined) delete process.env.KIMI_CODE_HOME
+    else process.env.KIMI_CODE_HOME = origKimi
+  }
 })

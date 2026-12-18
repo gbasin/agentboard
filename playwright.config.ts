@@ -67,6 +67,7 @@ process.env.PI_CODING_AGENT_DIR = ompDir
 process.env.DEVIN_CLI_DIR = devinDir
 process.env.GROK_HOME = grokDir
 process.env.AGENTBOARD_ANTIGRAVITY_HOME = join(tmuxTmpDir, 'antigravity-cli')
+process.env.KIMI_CODE_HOME = join(tmuxTmpDir, 'kimi-code')
 
 export default defineConfig({
   testDir: 'tests/e2e',

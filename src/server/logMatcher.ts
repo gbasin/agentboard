@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { antigravityBrain, isAntigravityAuxiliaryFile } from './antigravityLogs'
+import { isKimiAuxiliaryFile, kimiSessionsDir, legacyKimiSessionsDir } from './kimiLogs'
 import { inferSourceFamily, normalizeAgentLogEntry } from '../shared/eventTaxonomy'
 import type { AgentType, Session } from '../shared/types'
 import { agentFamily } from './agentDetection'
@@ -279,7 +280,11 @@ function lineMatchSpace(line: string): LogLineMatchSpace | null {
   try {
     const parsed = JSON.parse(trimmed)
     const walkTexts: string[] = []
-    if (typeof parsed?.step_index !== 'number' || inferSourceFamily(parsed) !== 'antigravity') {
+    const parsedFamily = inferSourceFamily(parsed)
+    if (
+      (typeof parsed?.step_index !== 'number' || parsedFamily !== 'antigravity') &&
+      parsedFamily !== 'kimi'
+    ) {
       collectMessageValueStrings(parsed, walkTexts)
     }
     const userTexts = [...walkTexts]
@@ -667,7 +672,7 @@ function hasMessageInValidUserContextProgressive(
  * chat_history.jsonl is a transcript.
  */
 function isAuxiliaryLogFile(logPath: string): boolean {
-  if (isAntigravityAuxiliaryFile(logPath) || claudeParentLogPath(logPath)) return true
+  if (isAntigravityAuxiliaryFile(logPath) || isKimiAuxiliaryFile(logPath) || claudeParentLogPath(logPath)) return true
   if (path.basename(logPath) === 'chat_history.jsonl') return false
   const normalized = logPath.replace(/\\/g, '/')
   if (normalized.includes('/.grok/')) return true
@@ -676,9 +681,18 @@ function isAuxiliaryLogFile(logPath: string): boolean {
 }
 
 function logDirectoryArgs(dir: string): string[] {
-  return path.resolve(dir) === path.resolve(antigravityBrain())
-    ? ['--hidden', '--glob', '**/.system_generated/logs/transcript.jsonl', dir]
-    : ['--glob', '**/*.jsonl', dir]
+  const resolved = path.resolve(dir)
+  if (resolved === path.resolve(antigravityBrain())) {
+    return ['--hidden', '--glob', '**/.system_generated/logs/transcript.jsonl', dir]
+  }
+  if (resolved === path.resolve(kimiSessionsDir())) {
+    return ['--hidden', '--glob', '**/agents/main/wire.jsonl', dir]
+  }
+  const legacyKimi = legacyKimiSessionsDir()
+  if (legacyKimi && resolved === path.resolve(legacyKimi)) {
+    return ['--hidden', '--glob', '**/wire.jsonl', dir]
+  }
+  return ['--glob', '**/*.jsonl', dir]
 }
 
 export function findLogsWithExactMessage(
@@ -2027,9 +2041,14 @@ export function extractLastEntryTimestamp(
   for (let i = lines.length - 1; i >= 0; i--) {
     try {
       const entry = JSON.parse(lines[i])
-      const ts = [entry?.timestamp, entry?.ts, entry?.created_at].find(value => typeof value === 'string')
-      if (typeof ts === 'string' && !Number.isNaN(Date.parse(ts))) {
-        return ts
+      const rawTs = [entry?.timestamp, entry?.ts, entry?.created_at, entry?.time].find(
+        value => typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value) && value > 0)
+      )
+      if (typeof rawTs === 'string' && !Number.isNaN(Date.parse(rawTs))) {
+        return rawTs
+      }
+      if (typeof rawTs === 'number') {
+        return new Date(rawTs < 1e11 ? rawTs * 1000 : rawTs).toISOString()
       }
     } catch {
       // Skip malformed lines

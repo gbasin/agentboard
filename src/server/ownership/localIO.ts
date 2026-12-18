@@ -1,5 +1,5 @@
 // OS adapter for observation only. All commands are bounded, asynchronous and read-only.
-import { open, stat } from 'node:fs/promises'
+import { open, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { sanitizedTmuxEnv } from '../tmuxEnv'
 import { timedSpawnAsync } from '../syncSpawnTiming'
@@ -39,6 +39,9 @@ export function createLocalOwnershipIO(options: {
     },
     async processes() { return parseProcesses(await run(['ps', '-axo', 'pid=,ppid=,lstart=,comm='])) },
     async files(pids) { return parseOpenFiles(await run(['lsof', '-nP', '-p', pids.join(','), '-F0pftan'])) },
+    async listDir(dir) {
+      try { return await readdir(dir) } catch { return [] }
+    },
     async head(file, useCache) {
       try {
         const info = await stat(file)

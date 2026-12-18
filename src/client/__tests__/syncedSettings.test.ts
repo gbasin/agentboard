@@ -103,6 +103,7 @@ describe('applySyncedSettings', () => {
     const presets = useSettingsStore.getState().commandPresets
     expect(presets[0]).toEqual(customized)
     expect(presets.find(preset => preset.id === 'antigravity')?.command).toBe(`agy --settings '{"altScreenMode":"always"}'`)
+    expect(presets.find(preset => preset.id === 'kimi')?.command).toBe('kimi')
   })
 
   test('keeps an explicit plain Antigravity command from the server', () => {

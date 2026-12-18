@@ -90,6 +90,7 @@ const defaultConfig = {
   codexResumeCmd: 'codex resume {sessionId}',
   piResumeCmd: 'pi --session {logFilePath}',
   antigravityResumeCmd: 'agy --conversation {sessionId}',
+  kimiResumeCmd: 'kimi --session {sessionId}',
   ompResumeCmd: 'omp --resume {logFilePath}',
   remoteHosts: [] as string[],
   remotePollMs: 15000,
@@ -4705,6 +4706,49 @@ describe('server message handlers', () => {
     expect(wakeResult && 'ok' in wakeResult && wakeResult.ok).toBe(true)
   })
 
+  test('wakes Kimi session by session ID and strips resume and creation-only flags', async () => {
+    const { serveOptions } = await loadIndex()
+    const { ws, sent } = createWs()
+    const websocket = serveOptions.websocket
+    if (!websocket) {
+      throw new Error('WebSocket handlers not configured')
+    }
+    websocket.open?.(ws as never)
+
+    const record = makeRecord({
+      sessionId: 'resume-kimi',
+      displayName: 'kimi-session',
+      projectPath: '/tmp/kimi',
+      agentType: 'kimi',
+      logFilePath: '/tmp/kimi-code/sessions/wd/resume-kimi/agents/main/wire.jsonl',
+      currentWindow: null,
+      launchCommand: 'kimi -c --continue -S old --session=old2 -r old3 -w feat --agent coder --yolo',
+    })
+    seedRecord(record)
+
+    let createArgs: { projectPath: string; name?: string; command?: string } | null = null
+    const createdSession: Session = {
+      ...baseSession,
+      id: 'created-kimi',
+      name: 'kimi-session',
+      tmuxWindow: 'agentboard:55',
+    }
+    sessionManagerState.createWindow = (projectPath, name, command) => {
+      createArgs = { projectPath, name, command }
+      return createdSession
+    }
+
+    websocket.message?.(
+      ws as never,
+      JSON.stringify({ type: 'session-wake', sessionId: 'resume-kimi' })
+    )
+
+    expect(createArgs).not.toBeNull()
+    expect(createArgs!.command).toBe('kimi --yolo --session resume-kimi')
+    const wakeResult = sent.find((m) => m.type === 'session-wake-result')
+    expect(wakeResult && 'ok' in wakeResult && wakeResult.ok).toBe(true)
+  })
+
   test('wakes Antigravity session by conversation ID and strips resume flags', async () => {
     const { serveOptions } = await loadIndex()
     const { ws, sent } = createWs()
@@ -4746,6 +4790,49 @@ describe('server message handlers', () => {
     expect(createArgs!.command).toBe(
       `agy --model gemini --settings '{"altScreenMode":"always"}' --conversation resume-antigravity`
     )
+    const wakeResult = sent.find((m) => m.type === 'session-wake-result')
+    expect(wakeResult && 'ok' in wakeResult && wakeResult.ok).toBe(true)
+  })
+
+  test('wakes Kimi session by session ID and strips resume and creation-only flags', async () => {
+    const { serveOptions } = await loadIndex()
+    const { ws, sent } = createWs()
+    const websocket = serveOptions.websocket
+    if (!websocket) {
+      throw new Error('WebSocket handlers not configured')
+    }
+    websocket.open?.(ws as never)
+
+    const record = makeRecord({
+      sessionId: 'resume-kimi',
+      displayName: 'kimi-session',
+      projectPath: '/tmp/kimi',
+      agentType: 'kimi',
+      logFilePath: '/tmp/kimi-code/sessions/wd/resume-kimi/agents/main/wire.jsonl',
+      currentWindow: null,
+      launchCommand: 'kimi -c --continue -S old --session=old2 -r old3 -w feat --agent coder --yolo',
+    })
+    seedRecord(record)
+
+    let createArgs: { projectPath: string; name?: string; command?: string } | null = null
+    const createdSession: Session = {
+      ...baseSession,
+      id: 'created-kimi',
+      name: 'kimi-session',
+      tmuxWindow: 'agentboard:55',
+    }
+    sessionManagerState.createWindow = (projectPath, name, command) => {
+      createArgs = { projectPath, name, command }
+      return createdSession
+    }
+
+    websocket.message?.(
+      ws as never,
+      JSON.stringify({ type: 'session-wake', sessionId: 'resume-kimi' })
+    )
+
+    expect(createArgs).not.toBeNull()
+    expect(createArgs!.command).toBe('kimi --yolo --session resume-kimi')
     const wakeResult = sent.find((m) => m.type === 'session-wake-result')
     expect(wakeResult && 'ok' in wakeResult && wakeResult.ok).toBe(true)
   })

@@ -9,7 +9,7 @@ struct HarnessIcon: View {
     private var key: String? {
         let value = (agent ?? "").lowercased()
         if value == "agy" { return "antigravity" }
-        return ["antigravity", "claude", "codex", "omp", "pi", "devin", "grok"].first { value.hasPrefix($0) }
+        return ["antigravity", "claude", "codex", "omp", "pi", "devin", "grok", "kimi"].first { value.hasPrefix($0) }
     }
     private var name: String {
         switch key {
@@ -20,6 +20,7 @@ struct HarnessIcon: View {
         case "devin": return "Devin"
         case "antigravity": return "Antigravity"
         case "grok": return "Grok"
+        case "kimi": return "Kimi"
         default: return agent.flatMap { $0.isEmpty ? nil : $0 } ?? "Shell"
         }
     }

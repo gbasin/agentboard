@@ -28,11 +28,53 @@ function tool(state: ActivityState, id: unknown, name: unknown): void {
   state.phase = 'tool'
 }
 
-export function reduceActivity(state: ActivityState, value: unknown, kind: 'claude' | 'codex' | 'antigravity'): void {
+export function reduceActivity(state: ActivityState, value: unknown, kind: 'claude' | 'codex' | 'antigravity' | 'kimi'): void {
   const e = record(value)
   const p = record(e.payload)
   const m = record(e.message)
   let relevant = false
+  if (kind === 'kimi') {
+    const t = e.type
+    if (t === 'turn.prompt') {
+      state.tools.clear()
+      state.phase = 'model'
+      relevant = true
+    } else if (t === 'context.append_loop_event') {
+      const ev = record(e.event)
+      if (ev.type === 'tool.call') {
+        tool(state, ev.toolCallId, ev.name)
+        relevant = true
+      } else if (ev.type === 'tool.result' && typeof ev.toolCallId === 'string' && state.tools.delete(ev.toolCallId)) {
+        state.phase = state.tools.size ? 'tool' : 'model'
+        relevant = true
+      }
+    } else if (t === 'interaction.request') {
+      tool(state, typeof e.requestId === 'string' ? e.requestId : 'interaction', 'request_user_input')
+      relevant = true
+    } else if (t === 'interaction.resolved') {
+      state.tools.delete(typeof e.requestId === 'string' ? e.requestId : 'interaction')
+      state.phase = state.tools.size ? 'tool' : 'model'
+      relevant = true
+    } else if (t === 'turn.ended' || t === 'prompt.completed') {
+      state.tools.clear()
+      state.phase = 'idle'
+      relevant = true
+    } else if (t === 'turn.cancel' || t === 'prompt.aborted') {
+      state.tools.clear()
+      state.phase = 'idle'
+      state.idleReason = 'Interrupted'
+      if (typeof e.time === 'string') state.updatedAt = e.time
+      return
+    }
+    if (relevant) {
+      state.idleReason = undefined
+      if (typeof e.time === 'string') state.updatedAt = e.time
+      else if (typeof e.time === 'number' && Number.isFinite(e.time) && e.time > 0) {
+        state.updatedAt = new Date(e.time < 1e11 ? e.time * 1000 : e.time).toISOString()
+      }
+    }
+    return
+  }
   if (kind === 'antigravity') {
     if (!Number.isInteger(e.step_index) || e.status !== 'DONE') return
     if (e.type === 'USER_INPUT' && e.source === 'USER_EXPLICIT' || e.type === 'SYSTEM_MESSAGE' && e.source === 'SYSTEM') {

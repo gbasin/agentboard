@@ -21,6 +21,7 @@ export const PRESET_ICON_OPTIONS: ReadonlyArray<{ value: AgentType | ''; label: 
   { value: 'grok', label: 'Grok' },
   { value: 'antigravity', label: 'Antigravity' },
   { value: 'omp', label: 'OMP' },
+  { value: 'kimi', label: 'Kimi' },
 ]
 
 export function validatePresetField(field: PresetField, value: string): string | null {

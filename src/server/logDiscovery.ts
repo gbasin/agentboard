@@ -1,4 +1,5 @@
 import { antigravityHome, antigravityBrain, isAntigravityAuxiliaryFile, antigravityProjectPath, antigravitySessionId } from './antigravityLogs'
+import { isKimiAuxiliaryFile, kimiHome, kimiProjectPath, kimiSessionInfo, kimiSessionsDir, legacyKimiHome, legacyKimiSessionsDir } from './kimiLogs'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { AgentType } from '../shared/types'
@@ -120,6 +121,8 @@ export function getLogSearchDirs(): string[] {
     path.join(getGrokHomeDir(), 'sessions'),
     getOmpSessionsDir(),
     antigravityBrain(),
+    kimiSessionsDir(),
+    ...(legacyKimiSessionsDir() ? [legacyKimiSessionsDir()!] : []),
   ]
 }
 
@@ -132,6 +135,8 @@ export function getLogWatchParentDirs(): string[] {
     getGrokHomeDir(),
     path.dirname(getOmpSessionsDir()),
     antigravityHome(),
+    kimiHome(),
+    ...(legacyKimiHome() ? [legacyKimiHome()!] : []),
   ]
 }
 
@@ -179,6 +184,11 @@ export function scanAllLogDirs(): string[] {
   paths.push(...scanDirForJsonl(grokRoot, 3, 'chat_history.jsonl'))
   paths.push(...scanDirForJsonl(ompRoot, 4))
   paths.push(...scanDirForJsonl(antigravityBrain(), 3, 'transcript.jsonl').filter(file => !isAntigravityAuxiliaryFile(file)))
+  paths.push(...scanDirForJsonl(kimiSessionsDir(), 4, 'wire.jsonl').filter(file => !isKimiAuxiliaryFile(file)))
+  const legacyKimiSessions = legacyKimiSessionsDir()
+  if (legacyKimiSessions) {
+    paths.push(...scanDirForJsonl(legacyKimiSessions, 2, 'wire.jsonl').filter(file => !isKimiAuxiliaryFile(file)))
+  }
 
   return paths
 }
@@ -209,6 +219,8 @@ export function extractSessionId(logPath: string): string | null {
   }
   const conversationId = antigravitySessionId(logPath)
   if (conversationId) return conversationId
+  const kimiInfo = kimiSessionInfo(logPath)
+  if (kimiInfo) return kimiInfo.sessionId
 
   const entries = parseLogHeadEntries(logPath)
 
@@ -238,6 +250,11 @@ export function extractProjectPath(logPath: string): string | null {
   }
   const conversationId = antigravitySessionId(logPath)
   if (conversationId) return antigravityProjectPath(conversationId)
+  const kimiInfo = kimiSessionInfo(logPath)
+  if (kimiInfo) {
+    const workDir = kimiProjectPath(kimiInfo.sessionRoot)
+    return workDir ? normalizeProjectPath(workDir) || null : null
+  }
 
   const entries = parseLogHeadEntries(logPath)
 
@@ -296,6 +313,15 @@ export function inferAgentTypeFromPath(logPath: string): AgentType | null {
     return 'omp'
   }
   if (antigravitySessionId(logPath)) return 'antigravity'
+  if (kimiSessionInfo(logPath)) return 'kimi'
+  const kimiRoot = path.resolve(kimiHome())
+  const legacyKimi = legacyKimiHome()
+  if (
+    normalized.startsWith(kimiRoot + path.sep) ||
+    (legacyKimi && normalized.startsWith(path.resolve(legacyKimi) + path.sep))
+  ) {
+    return 'kimi'
+  }
   if (normalized.startsWith(claudeRoot + path.sep)) return 'claude'
   if (normalized.startsWith(codexRoot + path.sep)) return 'codex'
   if (normalized.startsWith(piRoot + path.sep)) return 'pi'
@@ -309,6 +335,7 @@ export function inferAgentTypeFromPath(logPath: string): AgentType | null {
   if (fallback.includes('/.pi/')) return 'pi'
   if (fallback.includes('/devin-sessions/')) return 'devin'
   if (fallback.includes('/.grok/')) return 'grok'
+  if (fallback.includes('/.kimi-code/') || fallback.includes('/.kimi/')) return 'kimi'
   return null
 }
 

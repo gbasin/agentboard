@@ -297,3 +297,46 @@ test('Antigravity transcript tools stay distinct from assistant prose', () => {
   expect(normalizeAgentLogEntry({ ...step, type: 'GENERIC', content: 'Image opened' })[0])
     .toMatchObject({ kind: 'tool_result', role: 'tool', text: 'Image opened' })
 })
+
+test('Kimi modern and legacy transcripts normalize prompts, prose, tools, and skip thinking', () => {
+  expect(normalizeAgentLogEntry({
+    type: 'turn.prompt',
+    time: '2026-09-23T10:00:01Z',
+    input: [{ type: 'text', text: 'Fix login' }],
+  })).toMatchObject([{ kind: 'message', role: 'user', text: 'Fix login', source: { family: 'kimi' } }])
+
+  expect(normalizeAgentLogEntry({
+    type: 'context.append_message',
+    message: { role: 'human', content: [{ type: 'text', text: 'Fix login' }] },
+  })).toMatchObject([{ kind: 'message', role: 'user', text: 'Fix login', source: { family: 'kimi' } }])
+
+  expect(normalizeAgentLogEntry({
+    type: 'context.append_loop_event',
+    event: { type: 'content.part', part: { type: 'think', text: 'internal reasoning' } },
+  })).toEqual([])
+
+  expect(normalizeAgentLogEntry({
+    type: 'context.append_loop_event',
+    event: { type: 'content.part', part: { type: 'text', text: 'Done.' } },
+  })).toMatchObject([{ kind: 'message', role: 'assistant', text: 'Done.' }])
+
+  expect(normalizeAgentLogEntry({
+    type: 'context.append_loop_event',
+    event: { type: 'tool.call', toolCallId: 'c1', name: 'Bash', args: { command: 'ls' } },
+  })).toMatchObject([{ kind: 'tool_call', role: 'assistant', text: '[Tool: Bash]' }])
+
+  expect(normalizeAgentLogEntry({
+    type: 'context.append_loop_event',
+    event: { type: 'tool.result', toolCallId: 'c1', result: { output: 'ok' } },
+  })).toMatchObject([{ kind: 'tool_result', role: 'tool', text: 'ok' }])
+
+  expect(normalizeAgentLogEntry({
+    timestamp: 1772857971.158,
+    message: { type: 'TurnBegin', payload: { user_input: 'Legacy prompt' } },
+  })).toMatchObject([{ kind: 'message', role: 'user', text: 'Legacy prompt', source: { family: 'kimi' } }])
+
+  expect(normalizeAgentLogEntry({
+    timestamp: 1772857972.0,
+    message: { type: 'ToolCall', payload: { name: 'Read' } },
+  })).toMatchObject([{ kind: 'tool_call', role: 'assistant', text: '[Tool: Read]', source: { family: 'kimi' } }])
+})

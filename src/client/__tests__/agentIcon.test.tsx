@@ -85,6 +85,20 @@ describe('AgentIcon', () => {
     expect(icon.props.className).toBe('icon')
   })
 
+  test('renders Kimi icon for kimi sessions and commands', () => {
+    const renderer = TestRenderer.create(
+      <AgentIcon agentType="kimi" className="icon" />
+    )
+
+    const icon = renderer.root.findByProps({ viewBox: '0 0 24 24' })
+    expect(icon.props.className).toBe('icon')
+
+    const fromCmd = TestRenderer.create(
+      <AgentIcon command="kimi --yolo" />
+    )
+    expect(fromCmd.root.findByProps({ viewBox: '0 0 24 24' })).toBeTruthy()
+  })
+
   test('falls back to terminal icon for unknown agent', () => {
     const renderer = TestRenderer.create(
       <AgentIcon command="bash" className="fallback" />

@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import { isAntigravityAuxiliaryFile } from './antigravityLogs'
+import { isKimiAuxiliaryFile } from './kimiLogs'
 import os from 'node:os'
 import { statSync, accessSync, constants } from 'node:fs'
 import path from 'node:path'
@@ -313,7 +314,7 @@ function buildOrphanEntries(
 
   for (const record of candidates) {
     const logPath = record.logFilePath
-    if (!logPath || isAntigravityAuxiliaryFile(logPath) || claudeParentLogPath(logPath)) continue
+    if (!logPath || isAntigravityAuxiliaryFile(logPath) || isKimiAuxiliaryFile(logPath) || claudeParentLogPath(logPath)) continue
 
     const agentType = record.agentType
     if (agentType === 'codex' && isCodexSubagent(logPath)) {
@@ -390,7 +391,7 @@ function buildLastMessageEntries(
 
   for (const record of candidates) {
     const logPath = record.logFilePath
-    if (!logPath || existingLogPaths.has(logPath) || isAntigravityAuxiliaryFile(logPath) || claudeParentLogPath(logPath)) continue
+    if (!logPath || existingLogPaths.has(logPath) || isAntigravityAuxiliaryFile(logPath) || isKimiAuxiliaryFile(logPath) || claudeParentLogPath(logPath)) continue
 
     const resolvedAgentType =
       record.agentType ?? inferAgentTypeFromPath(logPath) ?? null

@@ -45,6 +45,7 @@ const AGENT_MAP: Record<string, AgentType> = {
   omp: 'omp',
   grok: 'grok',
   antigravity: 'antigravity',
+  kimi: 'kimi',
   devin: 'devin',
 }
 
@@ -73,6 +74,7 @@ const ENV_KEYS = [
   'PI_HOME',
   'GROK_HOME',
   'AGENTBOARD_ANTIGRAVITY_HOME',
+  'KIMI_CODE_HOME',
   'PI_CODING_AGENT_DIR',
   'AGENTBOARD_DATA_DIR',
   'DEVIN_CLI_DIR',
@@ -88,6 +90,7 @@ beforeAll(() => {
   process.env.CODEX_HOME = path.join(FAD_HOME, '.codex')
   process.env.PI_HOME = path.join(FAD_HOME, '.pi')
   process.env.AGENTBOARD_ANTIGRAVITY_HOME = path.join(FAD_HOME, '.gemini', 'antigravity-cli')
+  process.env.KIMI_CODE_HOME = path.join(FAD_HOME, '.kimi-code')
   process.env.GROK_HOME = path.join(FAD_HOME, '.grok')
   process.env.PI_CODING_AGENT_DIR = path.join(FAD_HOME, '.omp', 'agent')
   process.env.AGENTBOARD_DATA_DIR = path.join(tempRoot, 'agentboard')

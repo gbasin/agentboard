@@ -39,6 +39,26 @@ test('Grok preset submits its launch command', async ({ page }, testInfo) => {
   await expect.poll(() => submitted).toMatchObject({ type: 'session-create', command: 'grok' })
 })
 
+test('Kimi preset submits its launch command', async ({ page }, testInfo) => {
+  let submitted: unknown
+  await page.routeWebSocket(/\/ws(?:\?.*)?$/, (socket) => {
+    const server = socket.connectToServer()
+    socket.onMessage((data) => {
+      const message = JSON.parse(data.toString())
+      if (message.type === 'session-create') {
+        submitted = message
+      } else {
+        server.send(data)
+      }
+    })
+  })
+
+  const dialog = await selectPreset(page, 'Kimi', 'kimi')
+  await dialog.screenshot({ path: testInfo.outputPath('kimi-preset.png'), animations: 'disabled' })
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect.poll(() => submitted).toMatchObject({ type: 'session-create', command: 'kimi' })
+})
+
 test('Antigravity preset launches with an alternate-screen settings argument', async ({ page }, testInfo) => {
   const root = process.env.E2E_TMUX_TMPDIR
   const session = process.env.E2E_TMUX_SESSION

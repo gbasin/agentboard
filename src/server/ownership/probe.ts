@@ -1,6 +1,7 @@
 // Shared read-only collection and validation. No database or registry write capability.
 import path from 'node:path'
 import { antigravityHome } from '../antigravityLogs'
+import { kimiHome } from '../kimiLogs'
 import { parseClaudeJobSession, parseClaudeRecord, resolveClaudeRecord } from './claude'
 import { isTranscript, paneProcessRoots, parseTranscriptHead, resolveOwnership } from './codex'
 import type { OpenFile, PaneIdentity, ProcessIdentity, TranscriptIdentity } from './codex'
@@ -14,7 +15,7 @@ export interface OwnershipWindow {
   remote?: boolean
   agentboardTags?: { runId: string; serverPid: number }
 }
-export type Observation = { window: string; pane: string; agent: 'claude' | 'codex' | 'antigravity' } & (
+export type Observation = { window: string; pane: string; agent: 'claude' | 'codex' | 'antigravity' | 'kimi' } & (
   | { status: 'resolved'; pid: number; started: string; sessionId: string; transcript?: string }
   | { status: 'unresolved'; reason: string }
 )
@@ -23,13 +24,60 @@ export interface OwnershipIO {
   processes(): Promise<ProcessIdentity[]>
   files(pids: number[]): Promise<OpenFile[]>
   head(file: string, cache: boolean): Promise<string | null>
+  listDir?(dir: string): Promise<string[]>
   codexHome: string
   claudeHome: string
+  kimiHome?: string
   platform: string
 }
 
+interface KimiLockMatch {
+  sessionId: string
+  raw: string
+}
+
+function parseKimiLock(name: string, text: string, pid: number): KimiLockMatch | null {
+  if (!name.endsWith('.lock')) return null
+  const sessionId = name.slice(0, -5)
+  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(sessionId)) return null
+  try {
+    const parsed = JSON.parse(text) as { version?: unknown; pid?: unknown; clientIdentity?: unknown }
+    if (parsed?.pid !== pid) return null
+    if (parsed.version !== undefined && parsed.version !== 1) return null
+    if (parsed.clientIdentity !== undefined && parsed.clientIdentity !== 'kimi_code_cli') return null
+    return { sessionId, raw: text }
+  } catch {
+    return null
+  }
+}
+
+async function readKimiLocks(
+  io: OwnershipIO,
+  lockDir: string,
+  pids: number[]
+): Promise<Map<number, KimiLockMatch[]>> {
+  const byPid = new Map<number, KimiLockMatch[]>()
+  if (!pids.length || !io.listDir) return byPid
+  const wanted = new Set(pids)
+  const names = (await io.listDir(lockDir)).filter(name => name.endsWith('.lock'))
+  for (const name of names) {
+    const text = await io.head(path.join(lockDir, name), false)
+    if (!text) continue
+    try {
+      const parsed = JSON.parse(text) as { pid?: unknown }
+      if (typeof parsed?.pid !== 'number' || !wanted.has(parsed.pid)) continue
+      const match = parseKimiLock(name, text, parsed.pid)
+      if (!match) continue
+      const list = byPid.get(parsed.pid) ?? []
+      list.push(match)
+      byPid.set(parsed.pid, list)
+    } catch { /* ignore invalid lock files */ }
+  }
+  return byPid
+}
+
 export async function probeOwnership(windows: OwnershipWindow[], io: OwnershipIO): Promise<Observation[]> {
-  const local = windows.filter(window => !window.remote && ['claude', 'codex', 'antigravity'].includes(window.agentType ?? ''))
+  const local = windows.filter(window => !window.remote && ['claude', 'codex', 'antigravity', 'kimi'].includes(window.agentType ?? ''))
   if (!local.length) return []
   const [allPanes, before] = await Promise.all([io.panes(), io.processes()])
   const panes = allPanes.filter(pane => local.some(window => window.tmuxWindow === pane.window))
@@ -39,7 +87,10 @@ export async function probeOwnership(windows: OwnershipWindow[], io: OwnershipIO
     paneProcessRoots(agentOf(pane) === 'antigravity' ? 'agy' : agentOf(pane), pane.pid, snapshot)
   const roots = new Map(panes.map(pane => [pane.pane, candidatesFor(pane, before)]))
   const codexPanes = panes.filter(pane => agentOf(pane) === 'codex')
-  const pids = [...new Set(panes.filter(pane => agentOf(pane) !== 'claude').flatMap(pane => roots.get(pane.pane)!.map(process => process.pid)))]
+  const pids = [...new Set(panes.filter(pane => agentOf(pane) === 'codex' || agentOf(pane) === 'antigravity').flatMap(pane => roots.get(pane.pane)!.map(process => process.pid)))]
+  const kimiPids = [...new Set(panes.filter(pane => agentOf(pane) === 'kimi').flatMap(pane => roots.get(pane.pane)!.map(process => process.pid)))]
+  const kimiLockDir = path.join(io.kimiHome ?? kimiHome(), 'locks', 'sessions')
+  const kimiBefore = await readKimiLocks(io, kimiLockDir, kimiPids)
   // A missing lsof must not suppress Claude's independent registry evidence.
   let fileError = false
   let files: OpenFile[] = []
@@ -70,6 +121,7 @@ export async function probeOwnership(windows: OwnershipWindow[], io: OwnershipIO
   try { finalFiles = pids.length ? await io.files(pids) : [] } catch { fileError = true }
   const finalClaude = new Map<number, ReturnType<typeof parseClaudeRecord>>()
   for (const pid of claude.keys()) finalClaude.set(pid, parseClaudeRecord(await io.head(`${io.claudeHome}/sessions/${pid}.json`, false) ?? '', pid, io.platform))
+  const kimiAfter = await readKimiLocks(io, kimiLockDir, kimiPids)
   const [finalPanes, after] = await Promise.all([io.panes(), io.processes()])
   const stable = (pid: number) => {
     const a = before.find(process => process.pid === pid)
@@ -102,6 +154,16 @@ export async function probeOwnership(windows: OwnershipWindow[], io: OwnershipIO
         return { ...base, status: 'resolved', sessionId, pid: process.pid, started: process.started }
       }
       return { ...base, ...result, ...(result.status === 'resolved' ? { pid: process.pid, started: process.started } : {}) } as Observation
+    }
+    if (agent === 'kimi') {
+      const first = kimiBefore.get(process.pid) ?? []
+      const second = kimiAfter.get(process.pid) ?? []
+      if (first.length === 0 || second.length === 0) return unknown('kimi_lock_unavailable')
+      if (first.length !== 1 || second.length !== 1) return unknown('kimi_lock_ambiguous')
+      if (first[0].sessionId !== second[0].sessionId || first[0].raw !== second[0].raw) {
+        return unknown('kimi_lock_changed')
+      }
+      return { ...base, status: 'resolved', pid: process.pid, started: process.started, sessionId: first[0].sessionId }
     }
     if (fileError) return unknown(agent + '_descriptor_inspection_failed')
     if (agent === 'antigravity') {

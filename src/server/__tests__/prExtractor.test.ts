@@ -1193,6 +1193,22 @@ test('Antigravity 1.5 CLI attributes successful generic command output', () => {
   expect(ids(result.content.replace('code 0.', 'code 1.'))).toEqual([])
 })
 
+test('Kimi context.append_loop_event Bash gh pr create attributes matching tool.result URL', () => {
+  const callLine = JSON.stringify({
+    type: 'context.append_loop_event',
+    time: '2026-09-23T10:00:02Z',
+    event: { type: 'tool.call', toolCallId: 'kimi-call-1', name: 'Bash', args: { command: 'gh pr create --fill' } },
+  })
+  const resultLine = JSON.stringify({
+    type: 'context.append_loop_event',
+    time: '2026-09-23T10:00:04Z',
+    event: { type: 'tool.result', toolCallId: 'kimi-call-1', result: { output: 'https://github.com/acme/widgets/pull/77\n' } },
+  })
+  expect(extractPullRequests(`${callLine}\n${resultLine}`)).toEqual([
+    { url: 'https://github.com/acme/widgets/pull/77', repo: 'acme/widgets', number: 77 },
+  ])
+})
+
 test('Antigravity attributes a create whose command argument was truncated', () => {
   // A long --body heredoc makes Antigravity cut the JSON-encoded CommandLine
   // mid-string and append a `<truncated N bytes>` marker, so it no longer parses.

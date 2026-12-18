@@ -14,7 +14,7 @@ export type NormalizedEventRole =
   | 'tool'
   | 'other'
 
-export type NormalizedSourceFamily = 'claude' | 'codex' | 'pi' | 'devin' | 'grok' | 'antigravity' | 'unknown'
+export type NormalizedSourceFamily = 'claude' | 'codex' | 'pi' | 'devin' | 'grok' | 'antigravity' | 'kimi' | 'unknown'
 
 export interface NormalizedEventSource {
   family: NormalizedSourceFamily
@@ -38,8 +38,36 @@ export interface NormalizedLineParseResult {
 const TOOL_RESULT_TYPES = new Set(['tool_result', 'custom_tool_call_output'])
 const TEXT_CONTENT_TYPES = new Set(['text', 'input_text', 'output_text'])
 
+const KIMI_MODERN_TYPES = new Set([
+  'turn.prompt',
+  'context.append_message',
+  'context.append_loop_event',
+  'turn.ended',
+  'turn.cancel',
+  'prompt.completed',
+  'prompt.aborted',
+  'interaction.request',
+  'interaction.resolved',
+  'subagent.spawned',
+  'subagent.started',
+  'subagent.completed',
+  'subagent.failed',
+  'subagent.cancelled',
+  'llm.request',
+  'usage.record',
+])
+
+const KIMI_LEGACY_MESSAGE_TYPES = new Set([
+  'TurnBegin',
+  'StepBegin',
+  'ContentPart',
+  'ToolCall',
+  'ToolResult',
+  'StatusUpdate',
+])
+
 function normalizeRole(value: unknown): NormalizedEventRole {
-  if (value === 'user') return 'user'
+  if (value === 'user' || value === 'human') return 'user'
   if (value === 'assistant') return 'assistant'
   if (value === 'system' || value === 'developer') return 'system'
   if (value === 'tool') return 'tool'
@@ -50,11 +78,20 @@ export function inferSourceFamily(record: Record<string, unknown>): NormalizedSo
   const typeValue = asString(record.type) ?? ''
   const payload = asRecord(record.payload)
   const payloadType = asString(payload?.type) ?? ''
+  const messageRecord = asRecord(record.message)
+  const legacyMessageType = asString(messageRecord?.type) ?? ''
   const source = asString(record.source) ?? asString(payload?.source) ?? ''
   const agent = asString(record.agent) ?? ''
 
   if (typeof record.step_index === 'number' && ['USER_EXPLICIT', 'MODEL', 'SYSTEM'].includes(source)) {
     return 'antigravity'
+  }
+  if (
+    KIMI_MODERN_TYPES.has(typeValue) ||
+    (typeValue === 'metadata' && record.protocol_version !== undefined) ||
+    KIMI_LEGACY_MESSAGE_TYPES.has(legacyMessageType)
+  ) {
+    return 'kimi'
   }
   if (source.toLowerCase() === 'pi' || agent.toLowerCase() === 'pi') {
     return 'pi'
@@ -375,6 +412,74 @@ function normalizeGrokToolCalls(
     }))
 }
 
+function normalizeKimiLogEntry(
+  record: Record<string, unknown>,
+  source: NormalizedEventSource
+): NormalizedEvent[] {
+  const typeValue = asString(record.type)
+  if (typeValue === 'turn.prompt') {
+    const text = extractTextFromContent(record.input).join('\n').trim()
+    return text ? [{ kind: 'message', role: 'user', text, source }] : []
+  }
+  if (typeValue === 'context.append_message') {
+    const message = asRecord(record.message)
+    if (!message) return []
+    const role = normalizeRole(message.role)
+    const text = extractTextFromContent(message.content).join('\n').trim()
+    return text ? [{ kind: 'message', role, text, source }] : []
+  }
+  if (typeValue === 'context.append_loop_event') {
+    const event = asRecord(record.event)
+    if (!event) return []
+    const eventType = asString(event.type)
+    if (eventType === 'content.part') {
+      const part = asRecord(event.part)
+      if (!part) return []
+      const partType = asString(part.type)
+      if (partType && partType !== 'text') return []
+      const text = asString(part.text)?.trim()
+      return text ? [{ kind: 'message', role: 'assistant', text, source }] : []
+    }
+    if (eventType === 'tool.call') {
+      const name = asString(event.name) ?? 'unknown'
+      return [{ kind: 'tool_call', role: 'assistant', text: `[Tool: ${name}]`, source }]
+    }
+    if (eventType === 'tool.result') {
+      const result = event.result
+      const text =
+        typeof result === 'string'
+          ? result.trim()
+          : extractTextFromContent(asRecord(result)?.output ?? result).join('\n').trim()
+      return text ? [{ kind: 'tool_result', role: 'tool', text, source }] : []
+    }
+    return []
+  }
+
+  const legacyMessage = asRecord(record.message)
+  const legacyType = asString(legacyMessage?.type)
+  const payload = asRecord(legacyMessage?.payload)
+  if (!legacyType || !payload) return []
+
+  if (legacyType === 'TurnBegin') {
+    const role = payload.role !== undefined ? normalizeRole(payload.role) : 'user'
+    const text =
+      extractTextFromContent(payload.user_input).join('\n').trim() ||
+      extractTextFromContent(payload).join('\n').trim()
+    return text ? [{ kind: 'message', role, text, source }] : []
+  }
+  if (legacyType === 'ContentPart') {
+    const partType = asString(payload.type)
+    if (partType && partType !== 'text') return []
+    const text = extractTextFromContent(payload).join('\n').trim()
+    return text ? [{ kind: 'message', role: 'assistant', text, source }] : []
+  }
+  if (legacyType === 'ToolCall') {
+    const name = asString(payload.name) ?? asString(payload.toolName) ?? 'unknown'
+    return [{ kind: 'tool_call', role: 'assistant', text: `[Tool: ${name}]`, source }]
+  }
+  return []
+}
+
 export function normalizeAgentLogEntry(entry: unknown): NormalizedEvent[] {
   const record = asRecord(entry)
   if (!record) return []
@@ -414,6 +519,9 @@ export function normalizeAgentLogEntry(entry: unknown): NormalizedEvent[] {
     }
     return (record.type === 'GENERIC' || record.type === 'RUN_COMMAND') && content.trim()
       ? [{ kind: 'tool_result', role: 'tool', text: content.trim(), source }] : []
+  }
+  if (source.family === 'kimi') {
+    return normalizeKimiLogEntry(record, source)
   }
   const primary = [
     ...normalizeResponseItemMessage(record, source),

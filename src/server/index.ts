@@ -72,6 +72,7 @@ import {
 } from './terminal'
 import type { ITerminalProxy } from './terminal'
 import { antigravityProjectPath } from './antigravityLogs'
+import { kimiProjectPath } from './kimiLogs'
 import { resolveProjectPath } from './paths'
 import {
   HISTORY_MAX_AGE_MIN_HOURS,
@@ -3865,6 +3866,7 @@ function getResumeCommandTemplate(agentType: AgentType): string {
     return config.devinResumeCmd
   }
   if (agentType === 'antigravity') return config.antigravityResumeCmd
+  if (agentType === 'kimi') return config.kimiResumeCmd
   if (agentType === 'grok') {
     return config.grokResumeCmd
   }
@@ -3915,6 +3917,13 @@ function buildResumeCommand(
   if (record.agentType === 'antigravity') {
     flags = flags
       .replace(new RegExp(`(?:^|\\s)--conversation(?:\\s+|=)${resumableArg.source}`, 'g'), ' ')
+      .replace(/(?:^|\s)(?:-c|--continue)(?=\s|$)/g, ' ')
+  }
+
+  if (record.agentType === 'kimi') {
+    flags = flags
+      .replace(new RegExp(`(?:^|\\s)(?:-S|-r|--agent|--agent-file|--environment|--environment-cwd|--worktree-base)(?:\\s+|=)${resumableArg.source}`, 'g'), ' ')
+      .replace(new RegExp(`(?:^|\\s)(?:-w|--worktree)(?:=${resumableArg.source}|\\s+(?!-)${resumableArg.source})?`, 'g'), ' ')
       .replace(/(?:^|\s)(?:-c|--continue)(?=\s|$)/g, ' ')
   }
 
@@ -4212,6 +4221,7 @@ function handleSessionWake(
     const projectPath =
       latest.projectPath ||
       (latest.agentType === 'antigravity' && antigravityProjectPath(sessionId)) ||
+      (latest.agentType === 'kimi' && kimiProjectPath(latest.logFilePath)) ||
       process.env.HOME ||
       process.env.USERPROFILE ||
       '.'

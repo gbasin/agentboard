@@ -160,3 +160,27 @@ test('Antigravity requires a stable, unique writable presence lock in the pane',
   f.io.files = async () => [lock, { ...lock, name: lock.name.replace(codexId, claudeId) }]
   expect(await probe()).toMatchObject({ status: 'unresolved' })
 })
+
+test('Kimi resolves stable session lock by PID and fails closed on missing or ambiguous locks', async () => {
+  const f = fixture()
+  f.windows[1].agentType = 'kimi'
+  f.processes[1].command = '/usr/local/bin/kimi'
+  f.io.kimiHome = '/kimi'
+  const lockName = 'session_kimi-1.lock'
+  const lockBody = JSON.stringify({ version: 1, pid: 20, clientIdentity: 'kimi_code_cli' })
+  const originalHead = f.io.head
+  let lockFiles = [lockName]
+  f.io.listDir = async (dir) => dir === '/kimi/locks/sessions' ? lockFiles : []
+  f.io.head = async (file, cache) => file === `/kimi/locks/sessions/${lockName}` ? lockBody
+    : file === '/kimi/locks/sessions/session_kimi-2.lock' ? lockBody
+    : originalHead(file, cache)
+
+  const probe = async () => (await probeOwnership(f.windows, f.io))[1]
+  expect(await probe()).toMatchObject({ status: 'resolved', sessionId: 'session_kimi-1' })
+
+  lockFiles = [lockName, 'session_kimi-2.lock']
+  expect(await probe()).toMatchObject({ status: 'unresolved', reason: 'kimi_lock_ambiguous' })
+
+  lockFiles = []
+  expect(await probe()).toMatchObject({ status: 'unresolved', reason: 'kimi_lock_unavailable' })
+})
