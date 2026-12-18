@@ -152,4 +152,50 @@ describe('dependencyRisk', () => {
     expect(classifyMaintenanceLag('1.2.3', '1.2.3')).toBe('none')
     expect(classifyMaintenanceLag('workspace:*', '1.2.3')).toBe('unknown')
   })
+
+  test('enforces separate production severity threshold when prodAuditOutput is provided', () => {
+    const devOnlyHigh = analyzeDependencyRisk({
+      auditOutput: JSON.stringify({
+        vite: [{ id: 1, title: 'dev high vuln', severity: 'high' }],
+      }),
+      prodAuditOutput: '{}',
+      outdatedOutput: '',
+      failOnSeverity: 'critical',
+      prodFailOnSeverity: 'high',
+    })
+    expect(devOnlyHigh.summary.thresholdBreaches).toBe(0)
+    expect(devOnlyHigh.summary.prodThresholdBreaches).toBe(0)
+    expect(devOnlyHigh.summary.shouldFail).toBe(false)
+
+    const prodHigh = analyzeDependencyRisk({
+      auditOutput: JSON.stringify({
+        hono: [{ id: 2, title: 'prod high vuln', severity: 'high' }],
+      }),
+      prodAuditOutput: JSON.stringify({
+        hono: [{ id: 2, title: 'prod high vuln', severity: 'high' }],
+      }),
+      outdatedOutput: '',
+      failOnSeverity: 'critical',
+      prodFailOnSeverity: 'high',
+    })
+    expect(prodHigh.prodSecurity?.counts.high).toBe(1)
+    expect(prodHigh.summary.thresholdBreaches).toBe(0)
+    expect(prodHigh.summary.prodThresholdBreaches).toBe(1)
+    expect(prodHigh.summary.shouldFail).toBe(true)
+    expect(prodHigh.summary.failureReason).toContain('Production security findings')
+  })
+
+  test('surfaces malformed prodAuditOutput in errors', () => {
+    const report = analyzeDependencyRisk({
+      auditOutput: '{}',
+      prodAuditOutput: 'not-json',
+      outdatedOutput: '',
+      failOnSeverity: 'critical',
+      prodFailOnSeverity: 'high',
+    })
+
+    expect(report.errors).toEqual([
+      'Unable to parse bun audit output: JSON payload not found.',
+    ])
+  })
 })

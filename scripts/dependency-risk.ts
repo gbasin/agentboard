@@ -10,6 +10,7 @@ import {
 interface CliOptions {
   json: boolean
   failOnSeverity: SecuritySeverity
+  prodFailOnSeverity: SecuritySeverity | null
 }
 
 interface CommandResult {
@@ -22,20 +23,34 @@ interface CommandResult {
 const SCANNER_ERROR_EXIT_CODE = 2
 
 function printHelp() {
-  console.log(`Usage: bun scripts/dependency-risk.ts [--json] [--threshold <severity>]
+  console.log(`Usage: bun scripts/dependency-risk.ts [--json] [--threshold <severity>] [--prod-threshold <severity>]
 
 Options:
-  --json                    Emit machine-readable JSON output
-  --threshold <severity>    Fail on security findings at or above severity
-                            Values: low | moderate | high | critical
-                            Default: high (or DEPENDENCY_RISK_FAIL_ON env)
-  --help                    Show this help text`)
+  --json                       Emit machine-readable JSON output
+  --threshold <severity>       Fail on security findings at or above severity
+                               Values: low | moderate | high | critical
+                               Default: high (or DEPENDENCY_RISK_FAIL_ON env)
+  --prod-threshold <severity>  Additionally fail on production dependency findings
+                               at or above severity (or DEPENDENCY_RISK_PROD_FAIL_ON env)
+  --help                       Show this help text`)
+}
+
+function parseSeverityFlag(value: string, flagName: string): SecuritySeverity {
+  const normalized = value.toLowerCase()
+  if (!isValidSecuritySeverity(normalized)) {
+    throw new Error(
+      `Invalid ${flagName} "${value}". Expected one of: low, moderate, high, critical.`
+    )
+  }
+  return normalized
 }
 
 function parseArgs(args: string[]): CliOptions {
   let json = false
   const envThreshold = process.env.DEPENDENCY_RISK_FAIL_ON
   let failOnValue = envThreshold ?? DEFAULT_SECURITY_THRESHOLD
+  let prodFailOnValue: string | null =
+    process.env.DEPENDENCY_RISK_PROD_FAIL_ON?.trim() || null
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]
@@ -70,19 +85,30 @@ function parseArgs(args: string[]): CliOptions {
       continue
     }
 
-    throw new Error(`Unknown argument: ${arg}`)
-  }
+    if (arg === '--prod-threshold') {
+      const nextValue = args[index + 1]
+      if (!nextValue) {
+        throw new Error(`Missing value for ${arg}.`)
+      }
+      prodFailOnValue = nextValue
+      index += 1
+      continue
+    }
 
-  const normalizedFailOn = failOnValue.toLowerCase()
-  if (!isValidSecuritySeverity(normalizedFailOn)) {
-    throw new Error(
-      `Invalid threshold "${failOnValue}". Expected one of: low, moderate, high, critical.`
-    )
+    if (arg.startsWith('--prod-threshold=')) {
+      prodFailOnValue = arg.slice('--prod-threshold='.length)
+      continue
+    }
+
+    throw new Error(`Unknown argument: ${arg}`)
   }
 
   return {
     json,
-    failOnSeverity: normalizedFailOn,
+    failOnSeverity: parseSeverityFlag(failOnValue, 'threshold'),
+    prodFailOnSeverity: prodFailOnValue
+      ? parseSeverityFlag(prodFailOnValue, 'prod threshold')
+      : null,
   }
 }
 
@@ -144,9 +170,30 @@ function printSummary(report: DependencyRiskReport) {
 
   console.log('Dependency Risk Scanner')
   console.log(`Policy: fail on "${report.policy.failOnSeverity}" and above`)
+  if (report.policy.prodFailOnSeverity) {
+    console.log(
+      `Production policy: fail on "${report.policy.prodFailOnSeverity}" and above`
+    )
+  }
   console.log('')
   console.log('Security')
   console.log(formatTable(['severity', 'count'], securityRows))
+  if (report.prodSecurity) {
+    console.log('')
+    console.log('Production Security')
+    console.log(
+      formatTable(
+        ['severity', 'count'],
+        [
+          ['critical', String(report.prodSecurity.counts.critical)],
+          ['high', String(report.prodSecurity.counts.high)],
+          ['moderate', String(report.prodSecurity.counts.moderate)],
+          ['low', String(report.prodSecurity.counts.low)],
+          ['threshold breaches', String(report.summary.prodThresholdBreaches)],
+        ]
+      )
+    )
+  }
   console.log('')
   console.log('Maintenance')
   console.log(formatTable(['lag', 'count'], maintenanceRows))
@@ -189,15 +236,23 @@ async function main() {
     return
   }
 
-  const [auditResult, outdatedResult] = await Promise.all([
+  const [auditResult, outdatedResult, prodAuditResult] = await Promise.all([
     runCommand(['bun', 'audit', '--json']),
     runCommand(['bun', 'outdated', '--no-progress', '--no-summary']),
+    options.prodFailOnSeverity
+      ? runCommand(['bun', 'audit', '--prod', '--json'])
+      : Promise.resolve(null),
   ])
 
   const commandErrors: string[] = []
   if (auditResult.exitCode !== 0 && auditResult.exitCode !== 1) {
     commandErrors.push(
       `bun audit command failed with exit code ${auditResult.exitCode}.`
+    )
+  }
+  if (prodAuditResult && prodAuditResult.exitCode !== 0 && prodAuditResult.exitCode !== 1) {
+    commandErrors.push(
+      `bun audit --prod command failed with exit code ${prodAuditResult.exitCode}.`
     )
   }
   if (outdatedResult.exitCode !== 0) {
@@ -210,6 +265,10 @@ async function main() {
     auditOutput: combineOutput(auditResult),
     outdatedOutput: combineOutput(outdatedResult),
     failOnSeverity: options.failOnSeverity,
+    ...(prodAuditResult ? { prodAuditOutput: combineOutput(prodAuditResult) } : {}),
+    ...(options.prodFailOnSeverity
+      ? { prodFailOnSeverity: options.prodFailOnSeverity }
+      : {}),
   })
 
   const mergedReport: DependencyRiskReport = {
