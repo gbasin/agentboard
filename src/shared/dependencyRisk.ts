@@ -44,17 +44,20 @@ export interface MaintenanceRiskSummary {
 
 export interface DependencyRiskPolicy {
   failOnSeverity: SecuritySeverity
+  prodFailOnSeverity?: SecuritySeverity | null
 }
 
 export interface DependencyRiskReport {
   policy: DependencyRiskPolicy
   security: SecurityRiskSummary
+  prodSecurity?: SecurityRiskSummary
   maintenance: MaintenanceRiskSummary
   errors: string[]
   summary: {
     totalSecurityFindings: number
     totalMaintenanceFindings: number
     thresholdBreaches: number
+    prodThresholdBreaches: number
     shouldFail: boolean
     failureReason: string | null
   }
@@ -397,22 +400,51 @@ function countThresholdBreaches(
   return total
 }
 
+function buildSecuritySummary(findings: SecurityFinding[]): {
+  summary: SecurityRiskSummary
+  counts: Record<SecuritySeverity, number>
+} {
+  const counts = createSeverityCounts()
+  for (const finding of findings) {
+    counts[finding.severity] += 1
+  }
+
+  return {
+    counts,
+    summary: {
+      findings,
+      counts,
+      highestSeverity: highestSecuritySeverity(counts),
+    },
+  }
+}
+
 export function analyzeDependencyRisk(options: {
   auditOutput: string
   outdatedOutput: string
   failOnSeverity?: string
+  prodAuditOutput?: string
+  prodFailOnSeverity?: string | null
 }): DependencyRiskReport {
+  const prodFailOnSeverity = options.prodFailOnSeverity
+    ? normalizeSecuritySeverity(options.prodFailOnSeverity)
+    : null
   const policy: DependencyRiskPolicy = {
     failOnSeverity: normalizePolicySeverity(options.failOnSeverity),
+    ...(prodFailOnSeverity ? { prodFailOnSeverity } : {}),
   }
 
   const securityParse = parseBunAuditOutput(options.auditOutput)
+  const prodSecurityParse =
+    options.prodAuditOutput !== undefined
+      ? parseBunAuditOutput(options.prodAuditOutput)
+      : null
   const maintenanceParse = parseBunOutdatedOutput(options.outdatedOutput)
 
-  const securityCounts = createSeverityCounts()
-  for (const finding of securityParse.findings) {
-    securityCounts[finding.severity] += 1
-  }
+  const allSecurity = buildSecuritySummary(securityParse.findings)
+  const prodSecurity = prodSecurityParse
+    ? buildSecuritySummary(prodSecurityParse.findings)
+    : null
 
   const maintenanceCounts = {
     major: 0,
@@ -427,30 +459,46 @@ export function analyzeDependencyRisk(options: {
   }
 
   const thresholdBreaches = countThresholdBreaches(
-    securityCounts,
+    allSecurity.counts,
     policy.failOnSeverity
   )
-  const shouldFail = thresholdBreaches > 0
-  const failureReason = shouldFail
-    ? `Security findings at or above "${policy.failOnSeverity}" threshold: ${thresholdBreaches}.`
-    : null
+  const prodThresholdBreaches =
+    prodSecurity && prodFailOnSeverity
+      ? countThresholdBreaches(prodSecurity.counts, prodFailOnSeverity)
+      : 0
+  const shouldFail = thresholdBreaches > 0 || prodThresholdBreaches > 0
+
+  const failureReasons: string[] = []
+  if (thresholdBreaches > 0) {
+    failureReasons.push(
+      `Security findings at or above "${policy.failOnSeverity}" threshold: ${thresholdBreaches}.`
+    )
+  }
+  if (prodThresholdBreaches > 0 && prodFailOnSeverity) {
+    failureReasons.push(
+      `Production security findings at or above "${prodFailOnSeverity}" threshold: ${prodThresholdBreaches}.`
+    )
+  }
+  const failureReason = failureReasons.length > 0 ? failureReasons.join(' ') : null
 
   return {
     policy,
-    security: {
-      findings: securityParse.findings,
-      counts: securityCounts,
-      highestSeverity: highestSecuritySeverity(securityCounts),
-    },
+    security: allSecurity.summary,
+    ...(prodSecurity ? { prodSecurity: prodSecurity.summary } : {}),
     maintenance: {
       findings: maintenanceParse.findings,
       counts: maintenanceCounts,
     },
-    errors: [...securityParse.errors, ...maintenanceParse.errors],
+    errors: [
+      ...securityParse.errors,
+      ...(prodSecurityParse ? prodSecurityParse.errors : []),
+      ...maintenanceParse.errors,
+    ],
     summary: {
       totalSecurityFindings: securityParse.findings.length,
       totalMaintenanceFindings: maintenanceParse.findings.length,
       thresholdBreaches,
+      prodThresholdBreaches,
       shouldFail,
       failureReason,
     },
