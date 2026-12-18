@@ -738,7 +738,7 @@ function processAntigravityCreate(state: ScanState, line: string): void {
     const step = JSON.parse(line)
     if (!step || typeof step !== 'object') return
     const ts = entryTimestampMs(step as Record<string, unknown>)
-    const task = backgroundCreateTask(step, invokesGhPrCreate)
+    const task = backgroundCreateTask(step, invokesGhPrCreate, expected === step.step_index)
     if (task) {
       if (state.backgroundCreates.size >= MAX_PENDING_IDS) {
         const oldest = state.backgroundCreates.values().next().value

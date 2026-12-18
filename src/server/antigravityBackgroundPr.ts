@@ -5,8 +5,8 @@ import path from 'node:path'
 import { ghCreateReceiptUrls } from './ghCreateReceipt'
 
 const kickoff = /^Created At: [^\n]+\nTool is running as a background task with task id: ([\w-]+\/task-(\d+))\r?\nTask Description: ([\s\S]*?)\r?\nTask logs are available at: /
-const completion = /\n<SYSTEM_MESSAGE>\r?\n\[Message\] timestamp=\S+ sender=([\w-]+\/task-\d+) priority=\S+ content=Task id "\1" finished with result:\r?\n(?:Duration: [^\r\n]+\r?\n)?Command exited with code (\d+)\.\r?\n\s*Command output:\r?\n/
-const standalone = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/
+const completion = /\n<SYSTEM_MESSAGE>\r?\n\[Message\] timestamp=\S+ sender=([\w-]+\/task-\d+) priority=\S+ content=Task id "\1" finished with result:\r?\n(The tool's output was truncated due to being too long\.[^\r\n]*\r?\n\r?\nHere is a preview[^\r\n]*:\r?\n)?(?:Duration: [^\r\n]+\r?\n)?Command exited with code (\d+)\.\r?\n\s*Command output:\r?\n/
+const barePrUrl = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+(?![/\w#?-])/g
 const truncated = /^<truncated \d+ bytes>\r?$/m
 const maxTaskLogBytes = 1024 * 1024
 
@@ -51,10 +51,14 @@ function receiptUrls(output: string, succeeded: boolean): string[] {
   return urls
 }
 
-export function backgroundCreateTask(step: Record<string, unknown>, invokesCreate: (command: string) => boolean): string | undefined {
+export function backgroundCreateTask(
+  step: Record<string, unknown>,
+  invokesCreate: (command: string) => boolean,
+  fromCreateStep = false,
+): string | undefined {
   if (step.type !== 'GENERIC' || step.source !== 'MODEL' || step.status !== 'RUNNING' || typeof step.content !== 'string') return
   const match = kickoff.exec(step.content)
-  if (match && Number(match[2]) === step.step_index && invokesCreate(match[3])) return match[1]
+  if (match && Number(match[2]) === step.step_index && (fromCreateStep || invokesCreate(match[3]))) return match[1]
 }
 
 export function backgroundCreateUrls(step: Record<string, unknown>, pending: Set<string>, logPath?: string): string[] {
@@ -62,12 +66,13 @@ export function backgroundCreateUrls(step: Record<string, unknown>, pending: Set
   const match = completion.exec(step.content)
   if (!match || !pending.delete(match[1])) return []
   const output = step.content.slice(match.index + match[0].length).split(/\r?\n(?:Log: file:|<\/SYSTEM_MESSAGE>)/, 1)[0]
-  const isTruncated = Array.isArray(step.truncated_fields) && step.truncated_fields.includes('content') && truncated.test(output)
+  const isTruncated = Array.isArray(step.truncated_fields)
+    && step.truncated_fields.includes('content')
+    && (Boolean(match[2]) || truncated.test(output))
   const fullOutput = isTruncated ? taskLogOutput(logPath, match[1]) : ''
-  const succeeded = match[2] === '0'
+  const succeeded = match[3] === '0'
   const urls = [...receiptUrls(fullOutput, succeeded), ...receiptUrls(output, succeeded)]
   // A later command can fail after gh has printed its creation receipt.
   if (urls.length || !succeeded) return urls
-  const url = standalone.exec(output.trim())
-  return url ? [url[0].trim()] : []
+  return Array.from((fullOutput || output).matchAll(barePrUrl), m => m[0])
 }

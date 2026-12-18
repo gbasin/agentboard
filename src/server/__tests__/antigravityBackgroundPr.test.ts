@@ -129,3 +129,82 @@ test('rejects task sidecar recovery for a different conversation or symlink', as
   await fs.writeFile(transcript, [start(), finish(preview, { truncated: true }), ''].join('\n'))
   expect(getSessionPullRequests(transcript)).toEqual([])
 })
+
+test('recovers receipts from task sidecar when completion has Antigravity truncation preview banner', async () => {
+  const banner = [
+    "The tool's output was truncated due to being too long. You can find the full output in a file at file:///tmp/output.txt.",
+    '',
+    'Here is a preview with the middle of the output truncated:',
+  ].join('\n')
+  const finishWithBanner = (output: string, { truncated = false }: { truncated?: boolean } = {}) => JSON.stringify({
+    step_index: 10, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE',
+    ...(truncated ? { truncated_fields: ['content'] } : {}),
+    content: [
+      'Notification',
+      '<SYSTEM_MESSAGE>',
+      `[Message] timestamp=now sender=${task} priority=MESSAGE_PRIORITY_HIGH content=Task id "${task}" finished with result:`,
+      banner,
+      'Duration: 24s',
+      'Command exited with code 0.',
+      '',
+      'Command output:',
+      output,
+      'Log: file:///tmp/task-7.log',
+      '</SYSTEM_MESSAGE>',
+    ].join('\n'),
+  })
+  const firstReceipt = `Creating draft pull request for feat/one into main in example/first\r\nWorking...\r\n${firstUrl}\r\n`
+  const secondReceipt = `Creating pull request for feat/two into main in example/second\r\nWorking...\r\n${secondUrl}\r\n`
+  await fs.writeFile(taskLog, firstReceipt + secondReceipt)
+  await fs.writeFile(transcript, [start(), finishWithBanner('check: ok', { truncated: false }), ''].join('\n'))
+  expect(getSessionPullRequests(transcript)).toEqual([])
+  clearPrScanCache()
+  await fs.writeFile(transcript, [start(), finishWithBanner('check: ok', { truncated: true }), ''].join('\n'))
+  expect(getSessionPullRequests(transcript).map(pr => pr.url)).toEqual([firstUrl, secondUrl])
+})
+
+test('recovers bare PR URLs from successful piped background creates and excludes non-PR links', async () => {
+  const mixed = [
+    'To github.com:example/first.git',
+    ' * [new branch]      topic -> topic',
+    "branch 'topic' set up to track 'origin/topic'.",
+    `PR_URL=${firstUrl}`,
+    '✓ Pull request example/first#10 is marked as "ready for review"',
+    'https://github.com/example/first/pull/98#issuecomment-1',
+    'https://github.com/example/first/pull/97/files',
+    'https://github.com/example/first/pull/96?diff=split',
+  ].join('\r\n')
+  const pipedCmd = 'git push -u origin topic && PR_URL=$(gh pr create --draft --fill) && gh pr ready "$PR_URL"'
+  expect(extractPullRequests([start(task, pipedCmd), finish(mixed)].join('\n')).map(pr => pr.url)).toEqual([firstUrl])
+
+  const stackOutput = `PR1: #10 (${firstUrl})\r\nPR2: #20 (${secondUrl})\r\nUpdated Stack section on both PRs.`
+  expect(extractPullRequests([start(task, pipedCmd), finish(stackOutput)].join('\n')).map(pr => pr.url)).toEqual([firstUrl, secondUrl])
+
+  // Truncated preview falls back to task-*.log for bare PR URLs too.
+  await fs.writeFile(taskLog, stackOutput)
+  await fs.writeFile(transcript, [
+    start(task, pipedCmd),
+    finish('check: ok\r\n<truncated 2000 bytes>\r\n', { truncated: true }),
+    '',
+  ].join('\n'))
+  expect(getSessionPullRequests(transcript).map(pr => pr.url)).toEqual([firstUrl, secondUrl])
+})
+
+test('ignores bare PR URLs in failed piped background creates', () => {
+  const pipedCmd = 'git push -u origin topic && PR_URL=$(gh pr create --draft --fill)'
+  const output = `PR_URL=${firstUrl}\r\nfollow-up command failed`
+  expect(extractPullRequests([start(task, pipedCmd), finish(output, { exitCode: 1 })].join('\n'))).toEqual([])
+})
+
+test('tracks background kickoff from a single-call create step only', () => {
+  const createCall = { name: 'run_command', args: { CommandLine: JSON.stringify('git push && PR_URL=$(gh pr create --fill)') } }
+  const nonCreateCall = { name: 'run_command', args: { CommandLine: JSON.stringify('echo checking') } }
+  const planner = (calls: unknown[]) => JSON.stringify({
+    step_index: 6, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE',
+    tool_calls: calls,
+  })
+  const truncatedKickoff = start(task, 'git push && HEAD=$(git')
+  const completion = finish(`PR_URL=${firstUrl}`)
+  expect(extractPullRequests([planner([createCall]), truncatedKickoff, completion].join('\n')).map(pr => pr.url)).toEqual([firstUrl])
+  expect(extractPullRequests([planner([createCall, nonCreateCall]), truncatedKickoff, completion].join('\n'))).toEqual([])
+})
