@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.49.6](https://github.com/gbasin/agentboard/compare/v0.49.5...v0.49.6) (2026-12-18)
+
+
+### Bug Fixes
+
+* recover Antigravity PRs from truncated previews and piped background creates ([#662](https://github.com/gbasin/agentboard/issues/662)) ([ba9ace7](https://github.com/gbasin/agentboard/commit/ba9ace7c4d233f35a0355ecf4a47ec924038c620))
+
 ## [0.49.5](https://github.com/gbasin/agentboard/compare/v0.49.4...v0.49.5) (2026-12-17)
 
 
