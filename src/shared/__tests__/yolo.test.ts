@@ -15,6 +15,7 @@ describe('yoloFlagFor', () => {
     expect(yoloFlagFor('codex')).toBe('--yolo')
     expect(yoloFlagFor('grok')).toBe('--always-approve')
     expect(yoloFlagFor('devin')).toBe('--permission-mode dangerous')
+    expect(yoloFlagFor('kimi')).toBe('--yolo')
     expect(yoloFlagFor('pi')).toBeNull()
     expect(yoloFlagFor(null)).toBeNull()
     expect(yoloFlagFor(undefined)).toBeNull()
@@ -27,10 +28,13 @@ describe('commandHasYoloFlag', () => {
     expect(commandHasYoloFlag('codex --yolo', 'codex')).toBe(true)
     expect(commandHasYoloFlag('grok --always-approve', 'grok')).toBe(true)
     expect(commandHasYoloFlag('devin --permission-mode dangerous', 'devin')).toBe(true)
+    expect(commandHasYoloFlag('kimi --yolo', 'kimi')).toBe(true)
   })
 
   test('detects aliases', () => {
     expect(commandHasYoloFlag('codex --dangerously-bypass-approvals-and-sandbox', 'codex')).toBe(true)
+    expect(commandHasYoloFlag('kimi -y', 'kimi')).toBe(true)
+    expect(commandHasYoloFlag('kimi --auto', 'kimi')).toBe(true)
     expect(commandHasYoloFlag('grok --yolo', 'grok')).toBe(true)
     expect(commandHasYoloFlag('claude --permission-mode bypassPermissions', 'claude')).toBe(true)
     expect(commandHasYoloFlag('claude --permission-mode=bypassPermissions', 'claude')).toBe(true)
@@ -63,6 +67,7 @@ describe('addYoloFlag', () => {
       .toBe('codex --yolo exec "fix tests"')
     expect(addYoloFlag('devin -- write a test', 'devin'))
       .toBe('devin --permission-mode dangerous -- write a test')
+    expect(addYoloFlag('kimi --model k2', 'kimi')).toBe('kimi --yolo --model k2')
   })
 
   test('inserts into wrapped and chained commands', () => {
@@ -99,6 +104,8 @@ describe('yoloConflict', () => {
       .toBe('conflicts with --permission-mode acceptEdits')
     expect(yoloConflict('devin --permission-mode=smart', 'devin'))
       .toBe('conflicts with --permission-mode smart')
+    expect(yoloConflict('kimi --prompt "hi"', 'kimi')).toBe('conflicts with --prompt')
+    expect(yoloConflict('kimi -p "hi"', 'kimi')).toBe('conflicts with -p')
   })
 
   test('no conflict for clean commands or pi', () => {
@@ -117,6 +124,7 @@ describe('removeYoloFlag', () => {
     expect(removeYoloFlag('codex --yolo --search', 'codex')).toBe('codex --search')
     expect(removeYoloFlag('devin --permission-mode dangerous --verbose', 'devin'))
       .toBe('devin --verbose')
+    expect(removeYoloFlag('kimi --yolo --model k2', 'kimi')).toBe('kimi --model k2')
   })
 
   test('no-op for pi and unknown', () => {
@@ -128,6 +136,7 @@ describe('yoloFlagForCommand', () => {
   test('detects agent from command string', () => {
     expect(yoloFlagForCommand('claude --model opus')).toBe('--dangerously-skip-permissions')
     expect(yoloFlagForCommand('codex')).toBe('--yolo')
+    expect(yoloFlagForCommand('kimi --model k2')).toBe('--yolo')
     expect(yoloFlagForCommand('pi')).toBeNull()
     expect(yoloFlagForCommand('vim')).toBeNull()
   })

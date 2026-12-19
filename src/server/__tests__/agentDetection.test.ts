@@ -18,6 +18,14 @@ describe('inferAgentType', () => {
     expect(inferAgentType('agy-helper')).toBeUndefined()
   })
 
+  test('detects Kimi Code CLI by its executable, including wrapped launches', () => {
+    expect(inferAgentType('kimi')).toBe('kimi')
+    expect(inferAgentType('/usr/local/bin/kimi --yolo')).toBe('kimi')
+    expect(inferAgentType("bash -lc 'kimi --session sess-1'")).toBe('kimi')
+    expect(inferAgentType('kimi-code')).toBe('kimi')
+    expect(inferAgentType('echo kimi')).toBeUndefined()
+  })
+
   test('detects other agents', () => {
     expect(inferAgentType('claude')).toBe('claude')
     expect(inferAgentType('/usr/local/bin/claude --model opus')).toBe('claude')

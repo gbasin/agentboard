@@ -38,7 +38,7 @@ export interface SessionMedia {
 export type SessionStatus = 'working' | 'waiting' | 'permission' | 'unknown'
 
 export type SessionSource = 'managed' | 'external'
-export type AgentType = 'claude' | 'claude-rp' | 'codex' | 'pi' | 'devin' | 'grok' | 'omp' | 'antigravity'
+export type AgentType = 'claude' | 'claude-rp' | 'codex' | 'pi' | 'devin' | 'grok' | 'omp' | 'antigravity' | 'kimi'
 export type ClipboardOfferSource = 'tmux-buffer' | 'osc52'
 export type SessionKillSource =
   | 'keyboard_shortcut'

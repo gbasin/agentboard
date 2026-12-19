@@ -851,6 +851,10 @@ describe('db', () => {
       sessionId: 'antigravity-id', agentType: 'antigravity', currentWindow: null, isHibernating: false,
       lastActivityAt: '2000-01-01T00:00:00Z',
     })).agentType).toBe('antigravity')
+    expect(migrated.insertSession(makeSession({
+      sessionId: 'kimi-id', agentType: 'kimi', logFilePath: '/tmp/kimi.jsonl', currentWindow: null, isHibernating: false,
+      lastActivityAt: '2000-01-01T00:00:00Z',
+    })).agentType).toBe('kimi')
     migrated.close()
     fs.rmSync(tempDir, { recursive: true, force: true })
   })

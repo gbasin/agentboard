@@ -118,6 +118,26 @@ describe('detectsPermissionPrompt', () => {
     expect(detectsPermissionPrompt(content)).toBe(true)
   })
 
+  test('matches Kimi Code CLI approval, trust, and question cards', () => {
+    expect(detectsPermissionPrompt([
+      'Run this command?',
+      'rm -rf dist/',
+      '1. Approve once',
+      '↑/↓ select · 1–3 choose · ↵ confirm',
+    ].join('\n'))).toBe(true)
+
+    expect(detectsPermissionPrompt([
+      'Do you trust this workspace?',
+      'Trust and continue',
+      'Exit',
+    ].join('\n'))).toBe(true)
+
+    expect(detectsPermissionPrompt([
+      'Review your answer before submit',
+      '1. Option A',
+    ].join('\n'))).toBe(true)
+  })
+
   test('matches Antigravity multi-select question card', () => {
     const content = [
       'Question 2/2: Pick fruits:',

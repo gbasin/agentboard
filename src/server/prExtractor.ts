@@ -59,12 +59,12 @@ const GH_PR_CREATE_LINE_RE =
 // the other agents — no blanket per-agent match (which would make every
 // line in a mirrored devin log qualify, prose and tool output included).
 const TOOL_CALL_LINE_RE =
-  /"tool_use"|"function_call"|"custom_tool_call"|"toolCalls?"|"tool_calls"/
+  /"tool_use"|"function_call"|"custom_tool_call"|"toolCalls?"|"tool_calls"|"tool\.call"/
 const PR_URL_RE =
   /https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)/g
 // Result markers only — "call_id" alone also appears on function_call lines.
 const RESULT_LINE_RE =
-  /"tool_result"|"function_call_output"|"custom_tool_call_output"|"tool_use_id"|"toolResult"|"toolCallId"/
+  /"tool_result"|"function_call_output"|"custom_tool_call_output"|"tool_use_id"|"toolResult"|"tool\.result"|"toolCallId"/
 
 interface PendingCreate {
   ids: Set<string>
@@ -574,6 +574,18 @@ function extractToolCallIds(line: string): string[] | null {
     }
   }
 
+  // Kimi Code CLI: context.append_loop_event with event.type === 'tool.call'
+  if (entry.type === 'context.append_loop_event') {
+    recognized = true
+    const event = entry.event as Record<string, unknown> | undefined
+    if (event?.type === 'tool.call' && typeof event.toolCallId === 'string' && event.toolCallId) {
+      const cmd = commandTextFromArgs(event.args)
+      if (cmd !== null && invokesGhPrCreate(cmd)) {
+        ids.push(event.toolCallId)
+      }
+    }
+  }
+
   // Grok: top-level tool_calls[] entries of shape {id, name, arguments}
   // (arguments is a JSON string; results arrive as type 'tool_result' lines
   // carrying tool_call_id).
@@ -843,7 +855,27 @@ function processLine(state: ScanState, line: string): void {
     collectPrLink(state, line)
   }
 
-  // 1. A `gh pr create` inside an actual tool call registers pending ids
+  // 1. Tool-result lines referencing a pending call id close it and have
+  //    their PR URLs attributed to the session. Run before call registration so
+  //    call formats that also carry an id field (e.g. Kimi tool.call toolCallId)
+  //    cannot immediately match and consume their own pending id on the call line.
+  if (state.pending.length > 0 && RESULT_LINE_RE.test(line)) {
+    for (let i = state.pending.length - 1; i >= 0; i--) {
+      const pending = state.pending[i]
+      for (const id of pending.ids) {
+        if (id && line.includes(id)) {
+          collectUrls(state, line)
+          pending.ids.delete(id)
+          break
+        }
+      }
+      if (pending.ids.size === 0) {
+        state.pending.splice(i, 1)
+      }
+    }
+  }
+
+  // 2. A `gh pr create` inside an actual tool call registers pending ids
   //    (or opens the fallback window when the entry has no ids).
   if (GH_PR_CREATE_LINE_RE.test(line) && TOOL_CALL_LINE_RE.test(line)) {
     const ids = extractToolCallIds(line)
@@ -859,24 +891,6 @@ function processLine(state: ScanState, line: string): void {
       }
     }
     // ids === [] means a parsed entry with no create call — not a create.
-  }
-
-  // 2. Tool-result lines referencing a pending call id close it and have
-  //    their PR URLs attributed to the session.
-  if (state.pending.length > 0 && RESULT_LINE_RE.test(line)) {
-    for (let i = state.pending.length - 1; i >= 0; i--) {
-      const pending = state.pending[i]
-      for (const id of pending.ids) {
-        if (id && line.includes(id)) {
-          collectUrls(state, line)
-          pending.ids.delete(id)
-          break
-        }
-      }
-      if (pending.ids.size === 0) {
-        state.pending.splice(i, 1)
-      }
-    }
   }
 
   // 3. Fallback: id-less create — capture PR URLs within the window, but

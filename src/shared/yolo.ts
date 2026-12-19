@@ -20,6 +20,7 @@ export const YOLO_FLAGS: Record<AgentFamily, string | null> = {
   pi: null,
   antigravity: '--dangerously-skip-permissions',
   omp: '--auto-approve',
+  kimi: '--yolo',
 }
 
 /** All flag spellings recognized when detecting whether a command is already yolo. */
@@ -41,6 +42,7 @@ const YOLO_FLAG_ALIASES: Record<AgentFamily, string[]> = {
   pi: [],
   antigravity: ['--dangerously-skip-permissions'],
   omp: ['--auto-approve', '--approval-mode yolo', '--approval-mode=yolo'],
+  kimi: ['--yolo', '-y', '--yes', '--auto-approve', '--auto'],
 }
 
 export function yoloFlagFor(agentType: AgentType | null | undefined): string | null {
@@ -118,6 +120,11 @@ export function yoloConflict(command: string, agentType: AgentType): string | nu
   if (family === 'omp') {
     const m = /(^|\s)--approval-mode(?:\s+|=)(always-ask|write)/.exec(command)
     if (m) return `conflicts with --approval-mode ${m[2]}`
+  }
+
+  if (family === 'kimi') {
+    const m = /(^|\s)(--prompt|-p)(?=\s|=|$)/.exec(command)
+    if (m) return `conflicts with ${m[2]}`
   }
 
   const pm = /(^|\s)--permission-mode(?:\s+|=)(\S+)/.exec(command)

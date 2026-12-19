@@ -43,6 +43,12 @@ export const PERMISSION_PATTERNS: RegExp[] = [
   /Approve once/i,
   /Yes, allow once/i,
   /Auto-approve (edits in workspace dirs|all tools)/i,
+  // Kimi Code CLI: approval panel, feedback prompt, workspace trust, and question dialog
+  /↑\/↓ select · .*↵ confirm/,
+  /esc back to approval/,
+  /Trust and continue[\s\S]*?Exit/,
+  /Review your answer before submit/,
+  /Ready to submit your answers\?/,
   // Generic: "y/n" or "[Y/n]" prompts at end of question
   /\?\s*\[?[yY](es)?\/[nN](o)?\]?\s*$/m,
 ]

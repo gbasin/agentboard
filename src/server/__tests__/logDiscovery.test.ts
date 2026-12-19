@@ -27,6 +27,7 @@ const originalCodex = process.env.CODEX_HOME
 const originalPi = process.env.PI_HOME
 const originalAgentboardData = process.env.AGENTBOARD_DATA_DIR
 const originalAntigravity = process.env.AGENTBOARD_ANTIGRAVITY_HOME
+const originalKimi = process.env.KIMI_CODE_HOME
 const originalGrok = process.env.GROK_HOME
 const originalOmpAgent = process.env.PI_CODING_AGENT_DIR
 
@@ -41,6 +42,7 @@ beforeEach(async () => {
   process.env.PI_HOME = piDir
   process.env.AGENTBOARD_DATA_DIR = path.join(tempRoot, 'agentboard')
   process.env.AGENTBOARD_ANTIGRAVITY_HOME = path.join(tempRoot, 'antigravity-cli')
+  process.env.KIMI_CODE_HOME = path.join(tempRoot, 'kimi-code')
   process.env.GROK_HOME = path.join(tempRoot, 'grok')
   process.env.PI_CODING_AGENT_DIR = ompAgentDir
 })
@@ -56,6 +58,8 @@ afterEach(async () => {
   else delete process.env.AGENTBOARD_DATA_DIR
   if (originalAntigravity) process.env.AGENTBOARD_ANTIGRAVITY_HOME = originalAntigravity
   else delete process.env.AGENTBOARD_ANTIGRAVITY_HOME
+  if (originalKimi) process.env.KIMI_CODE_HOME = originalKimi
+  else delete process.env.KIMI_CODE_HOME
   if (originalGrok) process.env.GROK_HOME = originalGrok
   else delete process.env.GROK_HOME
   if (originalOmpAgent) process.env.PI_CODING_AGENT_DIR = originalOmpAgent
@@ -97,6 +101,40 @@ describe('log discovery', () => {
     expect(findLogsWithExactMessage(prompt, brain, { userOnly: true })).toEqual([canonical])
     expect(findLogsWithExactMessage(prompt, brain, { logPaths: [duplicate, canonical] })).toEqual([canonical])
     expect(findLogsWithExactMessage('A generated summary of previous turns.', brain, { userOnly: true })).toEqual([])
+  })
+
+  test('matches Kimi prompts in main wire.jsonl, ignores auxiliary files, and resolves workDir from state.json', async () => {
+    const home = process.env.KIMI_CODE_HOME!
+    const id = 'session_kimi-fad-001'
+    const sessionRoot = path.join(home, 'sessions', 'wd_fad-alpha_0123456789ab', id)
+    const mainDir = path.join(sessionRoot, 'agents', 'main')
+    const subDir = path.join(sessionRoot, 'agents', 'agent-0')
+    await fs.mkdir(mainDir, { recursive: true })
+    await fs.mkdir(subDir, { recursive: true })
+    const fixtureRoot = path.resolve(
+      import.meta.dir,
+      '../../../tests/fixtures/fad/home/.kimi-code/sessions/wd_fad-alpha_0123456789ab/session_kimi-fad-001'
+    )
+    const mainWire = path.join(mainDir, 'wire.jsonl')
+    const subWire = path.join(subDir, 'wire.jsonl')
+    await fs.copyFile(path.join(fixtureRoot, 'state.json'), path.join(sessionRoot, 'state.json'))
+    await fs.writeFile(path.join(sessionRoot, 'state.json'), JSON.stringify({ workDir: tempRoot }))
+    await fs.copyFile(path.join(fixtureRoot, 'agents/main/wire.jsonl'), mainWire)
+    await fs.copyFile(path.join(fixtureRoot, 'agents/main/wire.jsonl'), subWire)
+    await fs.writeFile(path.join(home, 'session_index.jsonl'), '{"type":"index"}\n')
+
+    expect(scanAllLogDirs()).toContain(mainWire)
+    expect(scanAllLogDirs()).not.toContain(subWire)
+    expect(scanAllLogDirs()).not.toContain(path.join(home, 'session_index.jsonl'))
+    expect(inferAgentTypeFromPath(mainWire)).toBe('kimi')
+    expect(extractSessionId(mainWire)).toBe(id)
+    expect(extractProjectPath(mainWire)).toBe(tempRoot)
+
+    const prompt = 'Summarize the auth module changes.'
+    expect(extractLastUserMessageFromLog(mainWire)).toBe(prompt)
+    expect(extractLastEntryTimestamp(mainWire)).toBe('2026-09-23T10:00:05Z')
+    expect(findLogsWithExactMessage(prompt, path.join(home, 'sessions'), { userOnly: true })).toEqual([mainWire])
+    expect(findLogsWithExactMessage('export function login()', path.join(home, 'sessions'), { userOnly: true })).toEqual([])
   })
 
   test('scans Claude and Codex roots for jsonl files', async () => {

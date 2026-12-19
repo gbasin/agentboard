@@ -90,6 +90,7 @@ const AGENT_TYPES: readonly string[] = [
   'antigravity',
   'grok',
   'omp',
+  'kimi',
 ]
 
 function isBoolean(value: unknown): boolean {

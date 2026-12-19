@@ -62,6 +62,7 @@ export const DEFAULT_PRESETS: CommandPreset[] = [
   { id: 'grok', label: 'Grok', command: 'grok', isBuiltIn: true, agentType: 'grok' },
   { id: 'devin', label: 'Devin', command: 'devin', isBuiltIn: true, agentType: 'devin' },
   { id: 'omp', label: 'OMP', command: 'omp', isBuiltIn: true, agentType: 'omp' },
+  { id: 'kimi', label: 'Kimi', command: 'kimi', isBuiltIn: true, agentType: 'kimi' },
   ANTIGRAVITY_PRESET,
 ]
 
@@ -74,7 +75,7 @@ export function isValidPreset(p: unknown): p is CommandPreset {
     typeof obj.label === 'string' && obj.label.trim().length >= 1 && obj.label.length <= 64 &&
     typeof obj.command === 'string' && obj.command.trim().length >= 1 && obj.command.length <= 1024 &&
     typeof obj.isBuiltIn === 'boolean' &&
-    (obj.agentType === undefined || obj.agentType === 'claude' || obj.agentType === 'codex' || obj.agentType === 'pi' || obj.agentType === 'devin' || obj.agentType === 'grok' || obj.agentType === 'antigravity' || obj.agentType === 'omp' || obj.agentType === 'claude-rp')
+    (obj.agentType === undefined || obj.agentType === 'claude' || obj.agentType === 'codex' || obj.agentType === 'pi' || obj.agentType === 'devin' || obj.agentType === 'grok' || obj.agentType === 'antigravity' || obj.agentType === 'omp' || obj.agentType === 'kimi' || obj.agentType === 'claude-rp')
   )
 }
 

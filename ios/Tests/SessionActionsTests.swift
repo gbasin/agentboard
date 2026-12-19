@@ -31,6 +31,14 @@ final class SessionActionsTests: XCTestCase {
         XCTAssertTrue(CommandPermission.state("agy --dangerously-skip-permissions").enabled)
     }
 
+    func testKimiPresetAndIconAreBundled() {
+        let preset = CommandPreset.defaults.first { $0.agentType == "kimi" }
+        XCTAssertEqual(preset?.command, "kimi")
+        XCTAssertNotNil(UIImage(named: "Harness-kimi"))
+        XCTAssertEqual(CommandPermission.set("kimi", enabled: true), "kimi --yolo")
+        XCTAssertTrue(CommandPermission.state("kimi --yolo").enabled)
+    }
+
     func testCreateWaitsForDirectResponseAndSendsExactlyOnce() async throws {
         let socket = Socket([snapshot,
             #"{"type":"session-update","session":{"id":"other","name":"Other","projectPath":"/tmp","status":"unknown"}}"#,

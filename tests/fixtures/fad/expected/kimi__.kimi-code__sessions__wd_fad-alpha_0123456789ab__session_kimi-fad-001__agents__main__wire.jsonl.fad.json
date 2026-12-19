@@ -1,0 +1,34 @@
+{
+  "agent": "kimi",
+  "externalId": "session_kimi-fad-001",
+  "title": "Add Kimi FAD parity fixture",
+  "workspace": "/tmp/fad-alpha",
+  "sourcePath": ".kimi-code/sessions/wd_fad-alpha_0123456789ab/session_kimi-fad-001/agents/main/wire.jsonl",
+  "startedAt": 1790157600000,
+  "endedAt": 1790157605000,
+  "metadata": {
+    "source": "kimi",
+    "sessionId": "session_kimi-fad-001",
+    "agentId": "main"
+  },
+  "messages": [
+    {
+      "idx": 0,
+      "role": "user",
+      "content": "Summarize the auth module changes.",
+      "createdAt": 1790157601000
+    },
+    {
+      "idx": 1,
+      "role": "assistant",
+      "content": "[Tool: Read - src/auth.ts]",
+      "createdAt": 1790157602000
+    },
+    {
+      "idx": 2,
+      "role": "assistant",
+      "content": "The auth module exports login().",
+      "createdAt": 1790157604000
+    }
+  ]
+}

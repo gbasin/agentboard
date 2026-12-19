@@ -80,6 +80,7 @@ async function main() {
     CLAUDE_CONFIG_DIR: claudeDir,
     CODEX_HOME: codexDir,
     AGENTBOARD_ANTIGRAVITY_HOME: path.join(tempRoot, 'antigravity-cli'),
+    KIMI_CODE_HOME: path.join(tempRoot, 'kimi-code'),
     LOG_FILE: tempLogFile,
     AGENTBOARD_DB_PATH: tempDbPath,
     // Test servers get their own data dir so the single-instance lock
@@ -143,7 +144,7 @@ async function main() {
       // logPoller.test.ts, which depends on skipMatchingPatterns).
       'terminalProxyFactory.test.ts',
       // fadParity.test.ts repoints agent-discovery env vars
-      // (CLAUDE_CONFIG_DIR, CODEX_HOME, PI_HOME, GROK_HOME,
+      // (CLAUDE_CONFIG_DIR, CODEX_HOME, PI_HOME, GROK_HOME, KIMI_CODE_HOME,
       // PI_CODING_AGENT_DIR, AGENTBOARD_DATA_DIR, DEVIN_CLI_DIR) at the
       // fixture tree; isolation keeps that env from leaking into
       // concurrently-loaded files.

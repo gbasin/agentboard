@@ -15,6 +15,7 @@
 // - grok:    no subagent transcript format observed — nothing to do.
 
 import { antigravityDescendants } from './antigravityLogs'
+import { kimiSubagentLogs } from './kimiLogs'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { AgentType } from '../shared/types'
@@ -262,6 +263,7 @@ export function getSubagentLogPaths(
 ): string[] {
   if (!logPath) return []
   if (agentType === 'antigravity') return antigravityDescendants(logPath, sessionId)
+  if (agentType === 'kimi') return kimiSubagentLogs(logPath)
   const stem = logPath.endsWith('.jsonl') ? logPath.slice(0, -6) : logPath
 
   if (agentType === 'claude') {

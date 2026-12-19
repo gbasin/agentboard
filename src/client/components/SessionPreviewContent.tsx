@@ -67,12 +67,18 @@ function extractLogTimestampFromRecord(record: Record<string, unknown>): string 
     asString(record.timestamp) ??
     asString(payload?.timestamp) ??
     asString(message?.timestamp) ??
+    asString(record.time) ??
     asString(record.created_at) ??
     asString(payload?.created_at) ??
     asString(record.createdAt) ??
     asString(payload?.createdAt)
 
-  return timestamp && !Number.isNaN(Date.parse(timestamp)) ? timestamp : null
+  if (timestamp && !Number.isNaN(Date.parse(timestamp))) return timestamp
+  const numericTime = typeof record.time === 'number' ? record.time : typeof record.timestamp === 'number' ? record.timestamp : null
+  if (numericTime !== null && Number.isFinite(numericTime) && numericTime > 0) {
+    return new Date(numericTime < 1e11 ? numericTime * 1000 : numericTime).toISOString()
+  }
+  return null
 }
 
 function formatLogTimestamp(timestamp?: string): string | null {
@@ -146,14 +152,13 @@ function inferLogSource(
   // ahead of Claude type detection — matching the original ordering).
   const family = inferSourceFamily(record)
   if (family === 'pi') return 'pi'
-  if (family === 'grok' || family === 'antigravity') return family
+  if (family === 'grok' || family === 'antigravity' || family === 'kimi') return family
   const type = asString(record.type) ?? ''
   const payloadType = asString(asRecord(record.payload)?.type) ?? ''
   if (type === 'event_msg' || type === 'response_item' || payloadType) return 'codex'
   if (family === 'claude' || type === 'tool_result') return 'claude'
-  // pi/omp log entries carry no source/agent marker, so the record-level
-  // family can't recover them — fall back to the session's known agent type.
-  if (agentTypeHint === 'pi' || agentTypeHint === 'omp') return agentTypeHint
+  // pi/omp/kimi log entries may carry minimal metadata; fall back to the session's known agent type.
+  if (agentTypeHint === 'pi' || agentTypeHint === 'omp' || agentTypeHint === 'kimi') return agentTypeHint
   return 'log'
 }
 
@@ -208,6 +213,9 @@ function parseStructuredLogLine(
       extractReadableText(payload?.text) ||
       asString(record.result) ||
       asString(record.name) ||
+      extractReadableText(record.input) ||
+      extractReadableText(asRecord(record.event)?.part) ||
+      asString(asRecord(record.event)?.name) ||
       extractReadableText(record.content) ||
       extractReadableText(record.text)
 
