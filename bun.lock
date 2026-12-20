@@ -57,10 +57,10 @@
         "vite-plugin-pwa": "^1.3.0",
       },
       "optionalDependencies": {
-        "@gbasin/agentboard-darwin-arm64": "0.49.6",
-        "@gbasin/agentboard-darwin-x64": "0.49.6",
-        "@gbasin/agentboard-linux-arm64": "0.49.6",
-        "@gbasin/agentboard-linux-x64": "0.49.6",
+        "@gbasin/agentboard-darwin-arm64": "0.50.0",
+        "@gbasin/agentboard-darwin-x64": "0.50.0",
+        "@gbasin/agentboard-linux-arm64": "0.50.0",
+        "@gbasin/agentboard-linux-x64": "0.50.0",
       },
     },
   },
@@ -279,13 +279,13 @@
 
     "@fontsource-variable/jetbrains-mono": ["@fontsource-variable/jetbrains-mono@5.3.1", "", {}, "sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg=="],
 
-    "@gbasin/agentboard-darwin-arm64": ["@gbasin/agentboard-darwin-arm64@0.49.6", "", { "os": "darwin", "cpu": "arm64" }, "sha512-YFTcnYdCvM/OKz5oVPTqra6noJB4zhAYteM9dOiTv0I4wnZEZ0LjhcN6gvFtChJG+DyLzknxxyjiAeB4rupuhg=="],
+    "@gbasin/agentboard-darwin-arm64": ["@gbasin/agentboard-darwin-arm64@0.50.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-10fnF99NqESdYAXTW0wcBKkLf+vPqmL0eSgW9QFw5+x/Gb5Jz8FvJA72oaKhuHCnff1gf+4ROLGRqb4r2+kYPQ=="],
 
-    "@gbasin/agentboard-darwin-x64": ["@gbasin/agentboard-darwin-x64@0.49.6", "", { "os": "darwin", "cpu": "x64" }, "sha512-kbg8b02qfLK6G25ke77yLVn7qCbLCYtgQqLWYo/0NWaRSLssj7UFP+JcMBVOT6TWhla3y4LXIvDIyYjr4165aw=="],
+    "@gbasin/agentboard-darwin-x64": ["@gbasin/agentboard-darwin-x64@0.50.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-2yFFQPS2JYG0Wujv6+A0HXMwU75KOczuACWypygnsi6qSEnxe8Xi2705hKOB0pR4/NzF/Z76QE6W/+VWVM1y+g=="],
 
-    "@gbasin/agentboard-linux-arm64": ["@gbasin/agentboard-linux-arm64@0.49.6", "", { "os": "linux", "cpu": "arm64" }, "sha512-2zz+98gFgJzcCzQEXa/Mj82cY2z6Q4Hb5q7uCfvl4EjhfFiaA7JQqRWNKJt8qVcvcL6JbFRS0Fik3xLtbsvXqA=="],
+    "@gbasin/agentboard-linux-arm64": ["@gbasin/agentboard-linux-arm64@0.50.0", "", { "os": "linux", "cpu": "arm64" }, "sha512-9wnEBWgNTt6BJOi0lxuk7mdqnokuCGvhkCyiVSbdd5B0BfU/q7Dj9qOpwGWzzH4UwSh3FJmncrh6P2MDYLGFQw=="],
 
-    "@gbasin/agentboard-linux-x64": ["@gbasin/agentboard-linux-x64@0.49.6", "", { "os": "linux", "cpu": "x64" }, "sha512-RnTk/ZNCMDavCx/7NfQAMVv4ffdJB01MkDKuZ273m+zpCGQg9XgXUVIWfzRKr/yKVgCNwWuS7Y2dSCrXZjPIkw=="],
+    "@gbasin/agentboard-linux-x64": ["@gbasin/agentboard-linux-x64@0.50.0", "", { "os": "linux", "cpu": "x64" }, "sha512-wA+yTGj6bjcvsgId57zdAawsLGQJzY8bQoPB7ghgVjhkGRCepKsHvmQ9OmkD0HV95mSWriKY7plqGGWBoWBrxQ=="],
 
     "@isaacs/cliui": ["@isaacs/cliui@9.0.0", "", {}, "sha512-AokJm4tuBHillT+FpMtxQ60n8ObyXBatq7jD2/JA9dxbDDokKQm8KMht5ibGzLVU9IJDIKK4TPKgMHEYMn3lMg=="],
 
