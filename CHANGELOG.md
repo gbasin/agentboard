@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.0](https://github.com/gbasin/agentboard/compare/v0.49.6...v0.50.0) (2026-12-20)
+
+
+### Features
+
+* add first-class Kimi Code CLI agent support ([#661](https://github.com/gbasin/agentboard/issues/661)) ([14c0c06](https://github.com/gbasin/agentboard/commit/14c0c0665995c6fa864d6794507467583837c45d))
+
 ## [0.49.6](https://github.com/gbasin/agentboard/compare/v0.49.5...v0.49.6) (2026-12-18)
 
 
