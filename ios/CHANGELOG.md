@@ -2,6 +2,13 @@
 
 Release Please maintains this file for the native iPhone client.
 
+## [0.4.0](https://github.com/gbasin/agentboard/compare/ios-v0.3.0...ios-v0.4.0) (2026-12-20)
+
+
+### Features
+
+* add first-class Kimi Code CLI agent support ([#661](https://github.com/gbasin/agentboard/issues/661)) ([14c0c06](https://github.com/gbasin/agentboard/commit/14c0c0665995c6fa864d6794507467583837c45d))
+
 ## [0.3.0](https://github.com/gbasin/agentboard/compare/ios-v0.2.2...ios-v0.3.0) (2026-12-03)
 
 
