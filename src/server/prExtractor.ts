@@ -138,7 +138,8 @@ function newScanState(logPath?: string): ScanState {
 //
 // The phrase must sit in command position: `gh` leading a command segment
 // (start of text or after an unquoted `;` `&` `|` `(` `)` `{` `}` `<` `>`
-// newline), past env assignments and prefixes like `sudo`. As another
+// newline), past shell keywords like `then`, env assignments, and prefixes
+// like `sudo`. As another
 // command's argument — quoted or not — the phrase is inert: echo labels,
 // grep patterns, and prose pasted into a command produce a pending id that
 // vacuums up whatever PR URLs the command's output happens to contain
@@ -161,6 +162,9 @@ const COMMAND_PREFIXES = new Set([
   'setsid',
   'stdbuf',
 ])
+// Shell keywords that a command can directly follow on the same line. The
+// shell recognizes them only unquoted and at the start of a segment.
+const SHELL_KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!'])
 // Shells whose `-c` (or bundled `-lc`/`-ec`) argument is itself shell text.
 const SHELL_COMMANDS = new Set([
   'sh',
@@ -317,6 +321,7 @@ const prCreateMatcher: GhMatcher = args => args[0] === 'pr' && args[1] === 'crea
 
 function segmentInvokesGhPrCreate(words: string[], matcher: GhMatcher): boolean {
   let i = 0
+  while (i < words.length && SHELL_KEYWORDS.has(words[i])) i++
   for (; i < words.length; i++) {
     const w = unquoteShellWord(words[i])
     if (!ASSIGNMENT_RE.test(w) && !COMMAND_PREFIXES.has(w)) break

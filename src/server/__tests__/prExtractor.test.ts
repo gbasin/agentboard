@@ -1258,3 +1258,26 @@ test('correlates Antigravity background creations across appends and parallel co
   await fs.appendFile(log, finish(1, 1, 1, output) + '\n')
   expect(getSessionPullRequests(log).map(pr => pr.number)).toEqual([3, 1])
 })
+
+test('a create after a shell keyword on the same line is in command position', () => {
+  const numbers = (command: string) => extractPullRequests([
+    claudeBashToolUse(command), claudeToolResult('https://github.com/acme/widgets/pull/42\n'),
+  ].join('\n')).map(pr => pr.number)
+  for (const command of [
+    'if [ -z "$PR" ]; then gh pr create --fill; fi',
+    'if [ -n "$PR" ]; then echo "$PR"; else \\\ngh pr create --fill; fi',
+    'if false; then :; elif gh pr create --fill; then :; fi',
+    'if ! GH_TOKEN=x gh pr create --fill; then exit 1; fi',
+    'for b in a b; do sudo gh pr create --head "$b"; done',
+    'while ! gh pr create --fill; do sleep 1; done',
+    'until gh pr create --fill; do sleep 1; done',
+  ]) expect([command, numbers(command)]).toEqual([command, [42]])
+  // Keywords as arguments, or quoted, do not start a command.
+  for (const command of [
+    'echo then gh pr create',
+    'grep -e do gh pr create',
+    "'then' gh pr create",
+    'echo "if x; then gh pr create; fi"',
+    'if gh pr view; then echo gh pr create; fi',
+  ]) expect([command, numbers(command)]).toEqual([command, []])
+})
