@@ -752,9 +752,12 @@ function processAntigravityCreate(state: ScanState, line: string): void {
     const step = JSON.parse(line)
     if (!step || typeof step !== 'object') return
     if (step.type === 'PLANNER_RESPONSE') state.antigravityResultSteps.clear()
-    const isCreateResult = step.source === 'MODEL' && state.antigravityResultSteps.delete(step.step_index)
+    const isCreateResult = step.source === 'MODEL' && state.antigravityResultSteps.has(step.step_index)
     const ts = entryTimestampMs(step as Record<string, unknown>)
     const task = backgroundCreateTask(step, invokesGhPrCreate, isCreateResult)
+    // A "Step is still running" placeholder can precede the kickoff or result
+    // under the same index, so it does not end the wait.
+    if (isCreateResult && (task || step.status !== 'RUNNING')) state.antigravityResultSteps.delete(step.step_index)
     if (task) {
       if (state.backgroundCreates.size >= MAX_PENDING_IDS) {
         const oldest = state.backgroundCreates.values().next().value
@@ -765,7 +768,9 @@ function processAntigravityCreate(state: ScanState, line: string): void {
     for (const url of backgroundCreateUrls(step, state.backgroundCreates, state.logPath)) collectUrls(state, url, ts)
     if (step?.source !== 'MODEL' || !Number.isInteger(step.step_index) || step.status !== 'DONE') return
     if (isCreateResult && typeof step.content === 'string') {
-      if (step.type === 'RUN_COMMAND') collectUrls(state, step.content, ts)
+      if (step.type === 'RUN_COMMAND' && !/(?:^|\n)Command exited with code (?!0\.)\d+\./.test(step.content)) {
+        collectUrls(state, step.content, ts)
+      }
       if (step.type === 'GENERIC') {
         const output = /(?:^|\n)Command exited with code 0\.\r?\n\s*Command output:\r?\n([\s\S]*)/.exec(step.content)
         if (output) collectUrls(state, output[1], ts)

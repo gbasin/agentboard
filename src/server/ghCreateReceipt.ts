@@ -6,10 +6,10 @@
 //   https://github.com/<owner/repo>/pull/<n>
 //
 // gh prints no receipt without a terminal, so Claude and Codex logs never
-// carry it. The receipt survives where the create command cannot be paired
-// with the very next step: a create batched with other tool calls, a
-// background task whose completion starts with a truncated-output preview,
-// or output read back through `manage_task status`.
+// carry it. The receipt survives where the create's own result cannot be
+// used: a later command in the same shell failed, a background task's
+// completion starts with a truncated-output preview, or the output was read
+// back through `manage_task status`.
 //
 // A receipt counts only in output this session's own create produced:
 // results of the planner step that ran `gh pr create`, and the output of
