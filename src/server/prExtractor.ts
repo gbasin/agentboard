@@ -92,7 +92,9 @@ interface ScanState {
   partialHasLink: boolean
   // Tool-call ids awaiting their result (id -> expiry in lines).
   pending: PendingCreate[]
-  antigravityResultStep: number | null
+  // Step indexes where the results of the last planner step's `gh pr create`
+  // calls land. Antigravity results carry no call id, only their position.
+  antigravityResultSteps: Set<number>
   receipts: ReceiptState
   backgroundCreates: Set<string>
   connectorPending: Map<string, number>
@@ -125,7 +127,7 @@ function newScanState(logPath?: string): ScanState {
     pending: [],
     backgroundCreates: new Set(),
     connectorPending: new Map(),
-    antigravityResultStep: null,
+    antigravityResultSteps: new Set(),
     receipts: newReceiptState(),
     windowRemaining: 0,
     seenUrls: new Set(),
@@ -742,15 +744,20 @@ function collectUrls(
   }
 }
 
-// A single run_command produces the adjacent RUN_COMMAND or GENERIC completion.
+// The results of a planner step follow it in call order: call k of step N
+// produces step N + 1 + k, a RUN_COMMAND or GENERIC completion. Results stay
+// expected until they arrive or the next planner step starts.
 function processAntigravityCreate(state: ScanState, line: string): void {
-  const expected = state.antigravityResultStep
-  state.antigravityResultStep = null
   try {
     const step = JSON.parse(line)
     if (!step || typeof step !== 'object') return
+    if (step.type === 'PLANNER_RESPONSE') state.antigravityResultSteps.clear()
+    const isCreateResult = step.source === 'MODEL' && state.antigravityResultSteps.has(step.step_index)
     const ts = entryTimestampMs(step as Record<string, unknown>)
-    const task = backgroundCreateTask(step, invokesGhPrCreate, expected === step.step_index)
+    const task = backgroundCreateTask(step, invokesGhPrCreate, isCreateResult)
+    // A "Step is still running" placeholder can precede the kickoff or result
+    // under the same index, so it does not end the wait.
+    if (isCreateResult && (task || step.status !== 'RUNNING')) state.antigravityResultSteps.delete(step.step_index)
     if (task) {
       if (state.backgroundCreates.size >= MAX_PENDING_IDS) {
         const oldest = state.backgroundCreates.values().next().value
@@ -760,29 +767,34 @@ function processAntigravityCreate(state: ScanState, line: string): void {
     }
     for (const url of backgroundCreateUrls(step, state.backgroundCreates, state.logPath)) collectUrls(state, url, ts)
     if (step?.source !== 'MODEL' || !Number.isInteger(step.step_index) || step.status !== 'DONE') return
-    if (expected === step.step_index && typeof step.content === 'string') {
-      if (step.type === 'RUN_COMMAND') collectUrls(state, step.content, ts)
+    if (isCreateResult && typeof step.content === 'string') {
+      if (step.type === 'RUN_COMMAND' && !/(?:^|\n)Command exited with code (?!0\.)\d+\./.test(step.content)) {
+        collectUrls(state, step.content, ts)
+      }
       if (step.type === 'GENERIC') {
         const output = /(?:^|\n)Command exited with code 0\.\r?\n\s*Command output:\r?\n([\s\S]*)/.exec(step.content)
         if (output) collectUrls(state, output[1], ts)
       }
       return
     }
-    if (!Array.isArray(step.tool_calls) || step.tool_calls.length !== 1) return
+    if (!Array.isArray(step.tool_calls)) return
+    if (step.type === 'PLANNER_RESPONSE') {
+      step.tool_calls.forEach((call: unknown, position: number) => {
+        if (isAntigravityCreateCall(call)) state.antigravityResultSteps.add(step.step_index + 1 + position)
+      })
+      return
+    }
+    if (step.type !== 'RUN_COMMAND' || step.tool_calls.length !== 1) return
     const call = step.tool_calls[0]
-    if (call?.name !== 'run_command') return
-    const command = commandTextFromArgs(call.args?.CommandLine ?? call.arguments)
-    if (command === null || !invokesGhPrCreate(command)) return
-    if (step.type === 'PLANNER_RESPONSE') state.antigravityResultStep = step.step_index + 1
-    if (step.type === 'RUN_COMMAND' && typeof step.content === 'string') collectUrls(state, step.content, ts)
+    if (isAntigravityCreateCall(call) && typeof step.content === 'string') collectUrls(state, step.content, ts)
   } catch { /* Ignore incomplete trajectory steps. */ }
 }
 
 function isAntigravityCreateCall(call: unknown): boolean {
   if (!call || typeof call !== 'object') return false
-  const { name, args } = call as { name?: unknown; args?: { CommandLine?: unknown } }
+  const { name, args, arguments: rawArgs } = call as { name?: unknown; args?: { CommandLine?: unknown }; arguments?: unknown }
   if (name !== 'run_command') return false
-  const command = commandTextFromArgs(args?.CommandLine)
+  const command = commandTextFromArgs(args?.CommandLine ?? rawArgs)
   return command !== null && invokesGhPrCreate(command)
 }
 
@@ -806,7 +818,7 @@ function processLine(state: ScanState, line: string): void {
     collectAntigravityReceipt(state, line)
   }
   if (
-    state.antigravityResultStep !== null ||
+    state.antigravityResultSteps.size > 0 ||
     (state.backgroundCreates.size > 0 && line.includes('finished with result:')) ||
     (line.includes('"step_index"') && (line.includes('Tool is running as a background task') || GH_PR_CREATE_LINE_RE.test(line)))
   ) {
@@ -936,7 +948,7 @@ function consumeChunk(state: ScanState, bytes: Buffer): void {
     return
   }
   if (
-    state.antigravityResultStep !== null ||
+    state.antigravityResultSteps.size > 0 ||
     state.pending.length > 0 ||
     state.connectorPending.size > 0 ||
     state.windowRemaining > 0 ||

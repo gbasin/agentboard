@@ -1258,3 +1258,65 @@ test('correlates Antigravity background creations across appends and parallel co
   await fs.appendFile(log, finish(1, 1, 1, output) + '\n')
   expect(getSessionPullRequests(log).map(pr => pr.number)).toEqual([3, 1])
 })
+
+test('Antigravity attributes a create batched with other calls by its position in the step', () => {
+  const run = (command: string) => ({ name: 'run_command', args: { CommandLine: JSON.stringify(command) } })
+  const step = (index: number, fields: Record<string, unknown>) =>
+    ({ step_index: index, type: 'GENERIC', source: 'MODEL', status: 'DONE', ...fields })
+  const planner = step(1, { type: 'PLANNER_RESPONSE', tool_calls: [
+    { name: 'update_steps', args: { steps: '[]' } },
+    run("gh pr create --body-file - <<'EOF'\nbody\nEOF"),
+    run('gh pr list'),
+  ] })
+  // A piped body leaves gh's output without its "Creating pull request" line.
+  const output = (index: number, pr: number, code = 0) => step(index, {
+    content: `Created At: now\nCompleted At: now\nCommand exited with code ${code}.\n\nCommand output:\nWorking...\r\nWorking...\r\nhttps://github.com/example/fixture/pull/${pr}\r\n` })
+  const ids = (...steps: unknown[]) => extractPullRequests(steps.map(s => JSON.stringify(s)).join('\n')).map(pr => pr.number)
+  const ok = step(2, { content: 'OK' })
+
+  expect(ids(planner, ok, output(3, 515), output(4, 99))).toEqual([515])
+  // Parallel results can be logged in completion order.
+  expect(ids(planner, output(4, 99), output(3, 515), ok)).toEqual([515])
+  expect(ids(planner, ok, output(3, 515, 1), output(4, 99))).toEqual([])
+  // The next planner step ends the wait, even if step indexes are reused.
+  expect(ids(planner, ok, step(2, { type: 'PLANNER_RESPONSE', tool_calls: [run('gh pr view 98')] }), output(3, 98))).toEqual([])
+})
+
+test('Antigravity batched creates survive appends, interleaved steps and running placeholders', async () => {
+  const create = { name: 'run_command', args: { CommandLine: JSON.stringify('git push && PR_URL=$(gh pr create --fill)') } }
+  const view = { name: 'run_command', args: { CommandLine: JSON.stringify('gh pr view 9') } }
+  const step = (index: number, fields: Record<string, unknown>) =>
+    JSON.stringify({ step_index: index, type: 'GENERIC', source: 'MODEL', status: 'DONE', ...fields })
+  const planner = (...calls: unknown[]) => step(1, { type: 'PLANNER_RESPONSE', tool_calls: calls })
+  const url = (pr: number) => `https://github.com/example/fixture/pull/${pr}`
+  const output = (index: number, pr: number, code = 0, type = 'GENERIC') =>
+    step(index, { type, content: `Created At: now\nCommand exited with code ${code}.\n\nCommand output:\n${url(pr)}\r\n` })
+  const ids = (...lines: string[]) => extractPullRequests(lines.join('\n')).map(pr => pr.number)
+
+  // Two creates in one step, with another step logged before their results.
+  const notice = step(9, { type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: url(9) })
+  expect(ids(planner(create, view, create), notice, output(2, 5), output(3, 9), output(4, 6))).toEqual([5, 6])
+
+  // A failed command's output does not count in the older result format.
+  expect(ids(planner(view, create), output(3, 9, 1, 'RUN_COMMAND'))).toEqual([])
+  expect(ids(planner(view, create), output(3, 5, 0, 'RUN_COMMAND'))).toEqual([5])
+
+  // A placeholder reuses the index of the kickoff that follows it.
+  const placeholder = step(3, { status: 'RUNNING', content: 'Step is still running' })
+  const kickoff = step(3, { status: 'RUNNING',
+    content: 'Created At: now\nTool is running as a background task with task id: session/task-3\nTask Description: git push && PR_URL=$(\nTask logs are available at: file:///task.log' })
+  const completion = step(8, { type: 'SYSTEM_MESSAGE', source: 'SYSTEM',
+    content: `Notification\n<SYSTEM_MESSAGE>\n[Message] timestamp=now sender=session/task-3 priority=HIGH content=Task id "session/task-3" finished with result:\nCommand exited with code 0.\n\nCommand output:\n${url(5)}\nLog: file:///task.log\n</SYSTEM_MESSAGE>` })
+  expect(ids(planner(view, create), placeholder, kickoff, completion)).toEqual([5])
+
+  // The batch arrives over several polls, one of them ending mid-line.
+  const log = path.join(tempRoot, 'batched.jsonl')
+  await fs.writeFile(log, planner(view, create) + '\n' + output(2, 9) + '\n')
+  expect(getSessionPullRequests(log)).toEqual([])
+  const result = output(3, 5) + '\n'
+  const cut = result.indexOf('/pull/') + 3
+  await fs.appendFile(log, result.slice(0, cut))
+  expect(getSessionPullRequests(log)).toEqual([])
+  await fs.appendFile(log, result.slice(cut))
+  expect(getSessionPullRequests(log).map(pr => pr.number)).toEqual([5])
+})
