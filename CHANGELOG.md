@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.2](https://github.com/gbasin/agentboard/compare/v0.50.1...v0.50.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* detect PR creates that follow a shell keyword ([#669](https://github.com/gbasin/agentboard/issues/669)) ([3433ba9](https://github.com/gbasin/agentboard/commit/3433ba9178cc4b74f6a792cfad52c6a5c8dc98a2))
+
 ## [0.50.1](https://github.com/gbasin/agentboard/compare/v0.50.0...v0.50.1) (2026-12-28)
 
 
