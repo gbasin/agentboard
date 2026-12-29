@@ -55,6 +55,7 @@ for (const command of [
   restCommand.replace('--method POST', '--method=POST'),
   restCommand.replace('--method POST', '-XPOST'),
   `echo ready; ${restCommand}`, `env FOO=bar ${restCommand}`,
+  `if ! ${restCommand}; then exit 1; fi`,
   `echo "$( ${restCommand} )"`, pythonRestCommand,
   pythonRestCommand.replace('subprocess.run', 'subprocess.check_output'),
   pythonComprehensionRestCommand,

@@ -196,7 +196,7 @@ test('ignores bare PR URLs in failed piped background creates', () => {
   expect(extractPullRequests([start(task, pipedCmd), finish(output, { exitCode: 1 })].join('\n'))).toEqual([])
 })
 
-test('tracks background kickoff from a single-call create step only', () => {
+test('tracks a background kickoff only in the position of the create call', () => {
   const createCall = { name: 'run_command', args: { CommandLine: JSON.stringify('git push && PR_URL=$(gh pr create --fill)') } }
   const nonCreateCall = { name: 'run_command', args: { CommandLine: JSON.stringify('echo checking') } }
   const planner = (calls: unknown[]) => JSON.stringify({
@@ -206,5 +206,6 @@ test('tracks background kickoff from a single-call create step only', () => {
   const truncatedKickoff = start(task, 'git push && HEAD=$(git')
   const completion = finish(`PR_URL=${firstUrl}`)
   expect(extractPullRequests([planner([createCall]), truncatedKickoff, completion].join('\n')).map(pr => pr.url)).toEqual([firstUrl])
-  expect(extractPullRequests([planner([createCall, nonCreateCall]), truncatedKickoff, completion].join('\n'))).toEqual([])
+  expect(extractPullRequests([planner([createCall, nonCreateCall]), truncatedKickoff, completion].join('\n')).map(pr => pr.url)).toEqual([firstUrl])
+  expect(extractPullRequests([planner([nonCreateCall, createCall]), truncatedKickoff, completion].join('\n'))).toEqual([])
 })
