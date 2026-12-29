@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.1](https://github.com/gbasin/agentboard/compare/v0.50.0...v0.50.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* attribute Antigravity PRs created in a batched tool call ([#668](https://github.com/gbasin/agentboard/issues/668)) ([93495c7](https://github.com/gbasin/agentboard/commit/93495c7b6bea36249e268727f72f0a2fdf333241))
+
 ## [0.50.0](https://github.com/gbasin/agentboard/compare/v0.49.6...v0.50.0) (2026-12-20)
 
 
