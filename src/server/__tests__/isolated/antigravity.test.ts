@@ -6,7 +6,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { antigravityDescendants, antigravityProjectPath, isAntigravityAuxiliaryFile } from '../../antigravityLogs'
+import { antigravityConversation, antigravityDescendants, antigravityProjectPath, isAntigravityAuxiliaryFile } from '../../antigravityLogs'
 import { materializeMedia, materializeMediaSync } from '../../antigravityMedia'
 import { scanMediaFile } from '../../mediaIndexScan'
 import { extractSessionMedia } from '../../mediaExtractor'
@@ -35,6 +35,43 @@ test('follows committed child links, handles cycles and retains historical works
     expect(isAntigravityAuxiliaryFile(log(parent))).toBe(false)
     db.query('UPDATE conversation_summaries SET parent_conversation_id=? WHERE conversation_id=?').run(nested, parent)
     expect(antigravityDescendants(log(parent), parent)).toEqual([log(child), log(nested)])
+    // Minimal 4-column table supplies safe defaults for runtime status fields.
+    expect(antigravityConversation(child)).toEqual({
+      workspace_uris: uris,
+      parent_conversation_id: parent,
+      agent_name: 'research',
+      status: '',
+      not_fully_idle: 0,
+      killed: 0,
+      has_waiting_steps: 0,
+      last_modified_time: '',
+    })
+    // Schema migrations via ALTER TABLE are detected on the next read.
+    db.run("ALTER TABLE conversation_summaries ADD COLUMN status TEXT NOT NULL DEFAULT ''")
+    db.run('ALTER TABLE conversation_summaries ADD COLUMN not_fully_idle NUMERIC NOT NULL DEFAULT 0')
+    db.run('ALTER TABLE conversation_summaries ADD COLUMN killed NUMERIC NOT NULL DEFAULT 0')
+    db.run('ALTER TABLE conversation_summaries ADD COLUMN has_waiting_steps NUMERIC NOT NULL DEFAULT 0')
+    db.run("ALTER TABLE conversation_summaries ADD COLUMN last_modified_time TEXT NOT NULL DEFAULT ''")
+    db.query(
+      'UPDATE conversation_summaries SET status=?, not_fully_idle=?, killed=?, has_waiting_steps=?, last_modified_time=? WHERE conversation_id=?'
+    ).run('CASCADE_RUN_STATUS_RUNNING', 1, 0, 1, '2026-12-31 21:44:10.472032+00:00', child)
+    expect(antigravityConversation(child)).toMatchObject({
+      agent_name: 'research',
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      not_fully_idle: 1,
+      killed: 0,
+      has_waiting_steps: 1,
+      last_modified_time: '2026-12-31 21:44:10.472032+00:00',
+    })
+    expect(antigravityConversation(randomUUID())).toBeNull()
+    // Transient SQLite failure preserves the last known row.
+    db.run('ALTER TABLE conversation_summaries RENAME TO conversation_summaries_hidden')
+    expect(antigravityConversation(child)).toMatchObject({
+      agent_name: 'research',
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      not_fully_idle: 1,
+    })
+    db.run('ALTER TABLE conversation_summaries_hidden RENAME TO conversation_summaries')
   } finally { db.close() }
 })
 

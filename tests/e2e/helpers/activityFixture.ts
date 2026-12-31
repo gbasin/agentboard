@@ -33,7 +33,7 @@ export function seedActivity(kind: 'claude' | 'codex' | 'antigravity', ownership
   // Print only after setting deterministic private-window geometry. This
   // prevents an earlier phone viewport from wrapping the matching prompt.
   fs.writeFileSync(fixtureCli, `#!/bin/sh\nwhile [ ! -f '${gate}' ]; do sleep 0.01; done\ncat '${textFile}'\nif [ "$1" = "--conversation" ]; then printf '%s' "$2" > '${project}/resumed-id'; fi\nsleep 600\n`, { mode: 0o755 })
-  let log: string, child: string
+  let log: string, child: string, agyDbPath: string | undefined
   if (kind === 'claude') {
     const dir = path.join(process.env.CLAUDE_CONFIG_DIR!, 'projects', project.replace(/\//g, '-'))
     fs.mkdirSync(dir, { recursive: true })
@@ -46,6 +46,7 @@ export function seedActivity(kind: 'claude' | 'codex' | 'antigravity', ownership
     fs.writeFileSync(child.replace('.jsonl', '.meta.json'), JSON.stringify({ description: 'Review activity parser' }))
   } else if (kind === 'antigravity') {
     const home = process.env.AGENTBOARD_ANTIGRAVITY_HOME!
+    agyDbPath = path.join(home, 'conversation_summaries.db')
     const logs = (id: string) => path.join(home, 'brain', id, '.system_generated/logs/transcript.jsonl')
     log = logs(sessionId)
     child = logs(childId)
@@ -55,13 +56,14 @@ export function seedActivity(kind: 'claude' | 'codex' | 'antigravity', ownership
       const { Database } = require('bun:sqlite')
       const [file, parent, child, project] = Bun.argv.slice(1)
       const db = new Database(file)
-      db.run("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, parent_conversation_id TEXT, agent_name TEXT)")
-      const insert = db.query("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)")
+      db.run("PRAGMA journal_mode=WAL")
+      db.run("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, parent_conversation_id TEXT, agent_name TEXT, status TEXT NOT NULL DEFAULT '', not_fully_idle NUMERIC NOT NULL DEFAULT 0, killed NUMERIC NOT NULL DEFAULT 0, has_waiting_steps NUMERIC NOT NULL DEFAULT 0, last_modified_time TEXT NOT NULL DEFAULT '')")
+      const insert = db.query("INSERT INTO conversation_summaries (conversation_id, workspace_uris, parent_conversation_id, agent_name) VALUES (?, ?, ?, ?)")
       const uris = JSON.stringify(${workspaceKnown} ? [require('node:url').pathToFileURL(project).href] : [])
       insert.run(parent, uris, '', '')
       insert.run(child, uris, parent, 'research')
       db.close()
-    `, path.join(home, 'conversation_summaries.db'), sessionId, childId, project], { env: process.env, encoding: 'utf8' })
+    `, agyDbPath, sessionId, childId, project], { env: process.env, encoding: 'utf8' })
     if (init.status !== 0) throw new Error(init.stderr)
     fs.writeFileSync(log, userPrompt())
     fs.writeFileSync(child, activityLine({ step_index: 1, source: 'MODEL', status: 'DONE', type: 'PLANNER_RESPONSE',
@@ -118,7 +120,22 @@ export function seedActivity(kind: 'claude' | 'codex' | 'antigravity', ownership
   const windowSize = tmux(['display-message', '-p', '-t', windowId, '#{window_width}x#{window_height}'])
   fs.writeFileSync(gate, 'ready')
   return {
-    name, log, child, sessionId, project, windowSize,
+    name, log, child, sessionId, childId, project, windowSize,
+    setAntigravitySummary(id: string, fields: { status?: string; not_fully_idle?: number; killed?: number; has_waiting_steps?: number; last_modified_time?: string }) {
+      if (!agyDbPath) throw new Error('Antigravity fixture only')
+      const entries = Object.entries(fields)
+      if (!entries.length) return
+      const update = spawnSync('bun', ['-e', `
+        const { Database } = require('bun:sqlite')
+        const [file, id, json] = Bun.argv.slice(1)
+        const entries = Object.entries(JSON.parse(json))
+        const db = new Database(file)
+        db.query('UPDATE conversation_summaries SET ' + entries.map(([k]) => k + ' = ?').join(', ') + ' WHERE conversation_id = ?')
+          .run(...entries.map(([, v]) => v), id)
+        db.close()
+      `, agyDbPath, id, JSON.stringify(fields)], { env: process.env, encoding: 'utf8' })
+      if (update.status !== 0) throw new Error(update.stderr)
+    },
     // A missed first match is retried on log growth. Model the CLI continuing
     // to emit records until associated, then freeze the parent for child tests.
     refreshPrompt() { fs.appendFileSync(log, userPrompt()) },

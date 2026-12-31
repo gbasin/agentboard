@@ -282,3 +282,54 @@ test('Antigravity hibernates and wakes in its workspace with the same conversati
     await hibernate()
   } finally { fixture.stop() }
 })
+
+test('Antigravity surfaces subagents waiting on background tasks and input via summary status', async ({ page, request }, info) => {
+  const fixture = seedActivity('antigravity')
+  try {
+    // End the child's planner turn while keeping background work active in conversation_summaries.db.
+    fixture.append({ type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', step_index: 2, content: 'Waiting for background tasks.' })
+    fixture.setAntigravitySummary(fixture.childId, {
+      status: 'CASCADE_RUN_STATUS_IDLE',
+      not_fully_idle: 1,
+      has_waiting_steps: 0,
+      last_modified_time: new Date().toISOString().replace('T', ' ').replace('Z', '+00:00'),
+    })
+    await page.goto('/')
+    const card = page.locator('[data-testid="session-card"]').filter({ hasText: fixture.name }).first()
+    await expect.poll(async () => {
+      const rows = await (await request.get('/api/sessions')).json()
+      const row = rows.find((s: { name: string }) => s.name === fixture.name)
+      if (row?.agentSessionId !== fixture.sessionId) fixture.refreshPrompt()
+      return row?.activity?.running
+    }, { timeout: 60_000 }).toBe(1)
+
+    const counter = card.getByTestId('session-activity-counter')
+    await expect(counter).toHaveText('+1')
+    await counter.click()
+    const popover = page.getByTestId('session-activity-popover')
+    await expect(popover).toContainText('research')
+    await expect(popover).toContainText('Waiting on background tasks')
+    await expect(popover).toContainText('1 running')
+    await page.screenshot({ path: info.outputPath('antigravity-background-subagents.png') })
+
+    // Flip to awaiting input without touching transcript.jsonl.
+    fixture.setAntigravitySummary(fixture.childId, {
+      has_waiting_steps: 1,
+      last_modified_time: new Date().toISOString().replace('T', ' ').replace('Z', '+00:00'),
+    })
+    await expect(counter.getByTestId('activity-attention')).toBeVisible({ timeout: 20_000 })
+    await expect(popover).toContainText('Waiting for input')
+    await expect(popover).toContainText('1 awaiting input')
+
+    // Clearing DB flags transitions cleanly back to idle without touching transcript.jsonl.
+    fixture.setAntigravitySummary(fixture.childId, {
+      not_fully_idle: 0,
+      has_waiting_steps: 0,
+      last_modified_time: new Date().toISOString().replace('T', ' ').replace('Z', '+00:00'),
+    })
+    await expect(popover).toContainText('0 running', { timeout: 20_000 })
+    await expect(popover).toContainText('Turn finished')
+    await page.keyboard.press('Escape')
+    await expect(counter).toHaveCount(0)
+  } finally { fixture.stop() }
+})

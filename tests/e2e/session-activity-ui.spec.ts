@@ -79,7 +79,7 @@ test('counter sits below the harness; click/tap opens details without selection 
   await expect(popup(page)).toContainText('No lifecycle signal for 15m')
   await expect(popup(page).getByRole('list', { name: 'Main session', exact: true })).toBeVisible()
   await expect(popup(page).getByRole('list', { name: 'Subagent activity', exact: true })).toBeVisible()
-  const explanation = popup(page).getByText('From logs. Pending tools may await approval.', { exact: false })
+  const explanation = popup(page).getByText('From logs and harness status. Pending tools may await approval.', { exact: false })
   await expect(explanation).toBeHidden()
   await activate(page, popup(page).locator('summary'))
   await expect(explanation).toBeVisible()

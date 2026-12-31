@@ -506,13 +506,230 @@ test('Antigravity tracks pending tools until each indexed result completes', () 
   expect(state.phase).toBe('model')
   apply(1, 'PLANNER_RESPONSE', { tool_calls: [{ name: 'read_file' }, { name: 'run_command' }] })
   expect(activitySnapshot(state).tools).toEqual(['read_file', 'run_command'])
-  apply(2, 'GENERIC')
+  apply(2, 'GENERIC', { status: 'ERROR' })
   expect(activitySnapshot(state).tools).toEqual(['run_command'])
-  apply(3, 'RUN_COMMAND')
+  apply(3, 'RUN_COMMAND', { status: 'RUNNING' })
   expect(state.phase).toBe('model')
-  apply(4, 'PLANNER_RESPONSE')
-  apply(5, 'OTHER')
-  expect(activitySnapshot(state)).toMatchObject({ phase: 'idle', tools: [], updatedAt: '2026-11-01T12:00:00Z' })
+  apply(4, 'PLANNER_RESPONSE', { tool_calls: [{ name: 'ask_question' }, { name: 'read_file' }] })
+  apply(5, 'GENERIC', { status: 'CANCELED' })
+  apply(6, 'GENERIC', { status: 'INVALID' })
+  expect(state.phase).toBe('model')
+  apply(7, 'PLANNER_RESPONSE', { status: 'CANCELED' })
+  expect(activitySnapshot(state)).toMatchObject({ phase: 'idle', label: 'Interrupted', tools: [] })
+  apply(8, 'PLANNER_RESPONSE', { tool_calls: [{ name: 'ask_question' }] })
+  expect(activitySnapshot(state)).toMatchObject({ phase: 'blocked', label: 'Waiting for input', tools: ['ask_question'] })
+  apply(9, 'GENERIC')
+  apply(10, 'PLANNER_RESPONSE')
+  apply(11, 'OTHER')
+  expect(activitySnapshot(state)).toMatchObject({ phase: 'idle', label: 'Turn finished', tools: [], updatedAt: '2026-11-01T12:00:00Z' })
+})
+
+test('Antigravity overlays conversation_summaries runtime liveness and sorts tied children by recency', async () => {
+  const { Database } = await import('bun:sqlite')
+  const origAgy = process.env.AGENTBOARD_ANTIGRAVITY_HOME
+  const agyHome = path.join(dir, 'agy-home')
+  process.env.AGENTBOARD_ANTIGRAVITY_HOME = agyHome
+  const dbPath = path.join(agyHome, 'conversation_summaries.db')
+  const logFor = (id: string) => path.join(agyHome, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl')
+  const parentId = '11111111-1111-1111-1111-111111111111'
+  const cOld = 'aaaaaaaa-1111-1111-1111-111111111111'
+  const cNew = 'ffffffff-1111-1111-1111-111111111111'
+  const cStale = 'bbbbbbbb-1111-1111-1111-111111111111'
+  const cRun = 'cccccccc-1111-1111-1111-111111111111'
+  const cWait = 'dddddddd-1111-1111-1111-111111111111'
+  const cKilled = 'eeeeeeee-1111-1111-1111-111111111111'
+  const cLongWait = '99999999-1111-1111-1111-111111111111'
+  const nowMs = Date.now()
+  const freshIso = new Date(nowMs).toISOString()
+  const olderIso = new Date(nowMs - 60_000).toISOString()
+  const wait25mIso = new Date(nowMs - 25 * 60_000).toISOString()
+  const staleIso = new Date(nowMs - 65 * 60_000).toISOString()
+  const freshSpaceTime = freshIso.replace('T', ' ').replace('Z', '+00:00')
+  const freshOffsetless = freshIso.replace('T', ' ').replace('Z', '')
+  const staleSpaceTime = staleIso.replace('T', ' ').replace('Z', '+00:00')
+
+  await fs.mkdir(agyHome, { recursive: true })
+  const db = new Database(dbPath)
+  try {
+    db.run('PRAGMA journal_mode=WAL')
+    db.run(`CREATE TABLE conversation_summaries (
+      conversation_id TEXT PRIMARY KEY,
+      workspace_uris TEXT NOT NULL DEFAULT '[]',
+      parent_conversation_id TEXT NOT NULL DEFAULT '',
+      agent_name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT '',
+      not_fully_idle NUMERIC NOT NULL DEFAULT 0,
+      killed NUMERIC NOT NULL DEFAULT 0,
+      has_waiting_steps NUMERIC NOT NULL DEFAULT 0,
+      last_modified_time TEXT NOT NULL DEFAULT ''
+    )`)
+    const insert = db.query('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    const writeLog = async (id: string, entries: object[]) => {
+      const file = logFor(id)
+      await fs.mkdir(path.dirname(file), { recursive: true })
+      const tmp = `${file}.tmp`
+      await fs.writeFile(tmp, entries.map(e => JSON.stringify(e)).join('\n') + '\n')
+      await fs.rename(tmp, file)
+    }
+    const idleStep = (created_at: string) => ({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at })
+    const toolStep = (created_at: string, name = 'run_command') => ({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at, tool_calls: [{ name }] })
+
+    await writeLog(parentId, [idleStep(freshIso)])
+    await writeLog(cOld, [idleStep(olderIso)])
+    await writeLog(cNew, [idleStep(freshIso)])
+    await writeLog(cStale, [idleStep(staleIso)])
+    await writeLog(cLongWait, [idleStep(wait25mIso)])
+    await writeLog(cRun, [toolStep(freshIso)])
+    await writeLog(cWait, [idleStep(freshIso)])
+    await writeLog(cKilled, [toolStep(freshIso)])
+
+    insert.run(parentId, '[]', '', '', 'CASCADE_RUN_STATUS_IDLE', 1, 0, 0, freshSpaceTime)
+    insert.run(cOld, '[]', parentId, 'old-worker', 'CASCADE_RUN_STATUS_IDLE', 0, 0, 0, '')
+    insert.run(cNew, '[]', parentId, 'new-worker', 'CASCADE_RUN_STATUS_IDLE', 1, 0, 0, freshOffsetless)
+    insert.run(cStale, '[]', parentId, 'stale-worker', 'CASCADE_RUN_STATUS_IDLE', 1, 0, 0, staleSpaceTime)
+    insert.run(cLongWait, '[]', parentId, 'long-wait-worker', 'CASCADE_RUN_STATUS_IDLE', 1, 0, 0, wait25mIso)
+    insert.run(cRun, '[]', parentId, 'running-worker', 'CASCADE_RUN_STATUS_RUNNING', 1, 0, 0, olderIso)
+    insert.run(cWait, '[]', parentId, 'waiting-worker', 'CASCADE_RUN_STATUS_IDLE', 1, 0, 1, freshIso)
+    insert.run(cKilled, '[]', parentId, 'killed-worker', 'CASCADE_RUN_STATUS_RUNNING', 1, 1, 1, freshSpaceTime)
+
+    const tracker = new SessionActivityTracker()
+    const agySession = { ...session('antigravity', logFor(parentId)), agentSessionId: parentId }
+    const [first] = await tracker.enrich([agySession])
+    expect(first.activity?.main).toMatchObject({ phase: 'tool', label: 'Waiting on background tasks' })
+    const byId = new Map(first.activity!.subagents.map(c => [c.id, c]))
+    expect(byId.get(cNew)?.activity).toMatchObject({ phase: 'tool', label: 'Waiting on background tasks', updatedAt: freshIso })
+    expect(byId.get(cLongWait)?.activity).toMatchObject({ phase: 'tool', label: 'Waiting on background tasks' })
+    expect(byId.get(cStale)?.activity).toMatchObject({ phase: 'unknown', label: 'No lifecycle signal for 60m' })
+    expect(byId.get(cRun)?.activity).toMatchObject({ phase: 'tool', label: 'Tool pending: run_command' })
+    expect(byId.get(cWait)?.activity).toMatchObject({ phase: 'blocked', label: 'Waiting for input' })
+    expect(byId.get(cKilled)?.activity).toMatchObject({ phase: 'idle', label: 'Stopped', tools: [] })
+    expect(first.activity).toMatchObject({ running: 3, blocked: 1, unknown: 1, total: 7 })
+
+    // Live children keep stable ID order even when a later ID has a newer timestamp.
+    const liveIds = first.activity!.subagents
+      .filter(c => c.activity.phase === 'tool' || c.activity.phase === 'model')
+      .map(c => c.id)
+    expect(liveIds).toEqual([cLongWait, cRun, cNew])
+
+    // Newer live transcript beats stale killed and has_waiting_steps DB flags.
+    await writeLog(cKilled, [toolStep(freshIso)])
+    db.query('UPDATE conversation_summaries SET last_modified_time = ? WHERE conversation_id = ?').run(olderIso, cKilled)
+    await writeLog(cWait, [toolStep(freshIso)])
+    db.query('UPDATE conversation_summaries SET last_modified_time = ? WHERE conversation_id = ?').run(olderIso, cWait)
+    const [freshOverStale] = await tracker.enrich([agySession])
+    const byFresh = new Map(freshOverStale.activity!.subagents.map(c => [c.id, c]))
+    expect(byFresh.get(cKilled)?.activity).toMatchObject({ phase: 'tool', label: 'Tool pending: run_command' })
+    expect(byFresh.get(cWait)?.activity).toMatchObject({ phase: 'tool', label: 'Tool pending: run_command' })
+
+    // Restore waiting/killed DB timestamps; running status promotes an idle transcript,
+    // blocked transcript preserves its label, and empty status does NOT demote a live transcript.
+    db.query('UPDATE conversation_summaries SET status = ?, not_fully_idle = 1 WHERE conversation_id = ?').run('CASCADE_RUN_STATUS_RUNNING', cOld)
+    await writeLog(cWait, [toolStep(freshIso, 'ask_question')])
+    db.query('UPDATE conversation_summaries SET last_modified_time = ? WHERE conversation_id = ?').run(freshIso, cWait)
+    db.query('UPDATE conversation_summaries SET status = ? WHERE conversation_id = ?').run('CASCADE_RUN_STATUS_IDLE', cRun)
+    await writeLog(cKilled, [toolStep(freshIso)])
+    db.query('UPDATE conversation_summaries SET killed = 0, not_fully_idle = 0, has_waiting_steps = 0, status = ?, last_modified_time = ? WHERE conversation_id = ?')
+      .run('', freshIso, cKilled)
+    const [second] = await tracker.enrich([agySession])
+    const byId2 = new Map(second.activity!.subagents.map(c => [c.id, c]))
+    expect(byId2.get(cOld)?.activity).toMatchObject({ phase: 'model', label: 'Model turn active' })
+    expect(byId2.get(cWait)?.activity).toMatchObject({ phase: 'blocked', label: 'Waiting for input' })
+    expect(byId2.get(cRun)?.activity).toMatchObject({ phase: 'tool', label: 'Tool pending: run_command' })
+    expect(byId2.get(cKilled)?.activity).toMatchObject({ phase: 'tool', label: 'Tool pending: run_command' })
+
+    // Authoritative CASCADE_RUN_STATUS_IDLE reconciles a stuck live transcript when DB time >= log time.
+    db.query('UPDATE conversation_summaries SET status = ?, last_modified_time = ? WHERE conversation_id = ?')
+      .run('CASCADE_RUN_STATUS_IDLE', freshIso, cKilled)
+    const [reconciled] = await tracker.enrich([agySession])
+    expect(reconciled.activity!.subagents.find(c => c.id === cKilled)?.activity)
+      .toMatchObject({ phase: 'idle', label: 'Turn finished', tools: [] })
+
+    // Invalid transcript timestamp loses to valid DB timestamp; both invalid yields undefined.
+    await writeLog(cOld, [idleStep('not-a-timestamp')])
+    db.query('UPDATE conversation_summaries SET status = ?, not_fully_idle = 0, last_modified_time = ? WHERE conversation_id = ?')
+      .run('CASCADE_RUN_STATUS_IDLE', freshIso, cOld)
+    await writeLog(cNew, [idleStep('not-a-timestamp')])
+    db.query('UPDATE conversation_summaries SET status = ?, not_fully_idle = 0, has_waiting_steps = 0, last_modified_time = ? WHERE conversation_id = ?')
+      .run('CASCADE_RUN_STATUS_IDLE', 'not-a-timestamp', cNew)
+    const [third] = await tracker.enrich([agySession])
+    const byId3 = new Map(third.activity!.subagents.map(c => [c.id, c]))
+    expect(byId3.get(cOld)?.activity.updatedAt).toBe(freshIso)
+    expect(byId3.get(cNew)?.activity.updatedAt).toBeUndefined()
+    const idleIds = third.activity!.subagents.filter(c => c.activity.phase === 'idle').map(c => c.id)
+    expect(idleIds.indexOf(cOld)).toBeLessThan(idleIds.indexOf(cNew))
+
+    // Missing summary row leaves transcript activity untouched.
+    db.query('DELETE FROM conversation_summaries WHERE conversation_id = ?').run(parentId)
+    const [fourth] = await tracker.enrich([agySession])
+    expect(fourth.activity?.main).toMatchObject({ phase: 'idle', label: 'Turn finished' })
+  } finally {
+    db.close()
+    if (origAgy === undefined) delete process.env.AGENTBOARD_ANTIGRAVITY_HOME
+    else process.env.AGENTBOARD_ANTIGRAVITY_HOME = origAgy
+  }
+})
+
+test('Antigravity select() preserves DB-only waits across the 256-child read cap', async () => {
+  const { Database } = await import('bun:sqlite')
+  const origAgy = process.env.AGENTBOARD_ANTIGRAVITY_HOME
+  const agyHome = path.join(dir, 'agy-cap-home')
+  process.env.AGENTBOARD_ANTIGRAVITY_HOME = agyHome
+  const dbPath = path.join(agyHome, 'conversation_summaries.db')
+  const logFor = (id: string) => path.join(agyHome, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl')
+  const capParent = '22222222-2222-2222-2222-222222222222'
+  const waitingOld = '00000000-0000-0000-0000-000000000000'
+  const nowMs = Date.now()
+  const freshIso = new Date(nowMs).toISOString()
+  const olderIso = new Date(nowMs - 60_000).toISOString()
+  const idleLine = (created_at: string) => JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at }) + '\n'
+
+  await fs.mkdir(agyHome, { recursive: true })
+  const db = new Database(dbPath)
+  try {
+    db.run('PRAGMA journal_mode=WAL')
+    db.run(`CREATE TABLE conversation_summaries (
+      conversation_id TEXT PRIMARY KEY,
+      workspace_uris TEXT NOT NULL DEFAULT '[]',
+      parent_conversation_id TEXT NOT NULL DEFAULT '',
+      agent_name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT '',
+      not_fully_idle NUMERIC NOT NULL DEFAULT 0,
+      killed NUMERIC NOT NULL DEFAULT 0,
+      has_waiting_steps NUMERIC NOT NULL DEFAULT 0,
+      last_modified_time TEXT NOT NULL DEFAULT ''
+    )`)
+    const insert = db.query('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    const ids = Array.from({ length: 257 }, (_, i) =>
+      i === 0 ? waitingOld : `${i.toString(16).padStart(8, '0')}-0000-0000-0000-000000000000`
+    )
+    const seedRows = db.transaction(() => {
+      insert.run(capParent, '[]', '', '', 'CASCADE_RUN_STATUS_IDLE', 0, 0, 0, freshIso)
+      for (let i = 0; i < ids.length; i++) {
+        insert.run(ids[i], '[]', capParent, `w-${i}`, 'CASCADE_RUN_STATUS_IDLE', i === 0 ? 1 : 0, 0, 0, i === 0 ? olderIso : freshIso)
+      }
+    })
+    seedRows()
+    const writeChild = async (id: string, createdAt: string) => {
+      const file = logFor(id)
+      await fs.mkdir(path.dirname(file), { recursive: true })
+      await fs.writeFile(file, idleLine(createdAt))
+    }
+    await writeChild(capParent, freshIso)
+    for (let offset = 0; offset < ids.length; offset += 32) {
+      await Promise.all(ids.slice(offset, offset + 32).map((id, j) => writeChild(id, offset + j === 0 ? olderIso : freshIso)))
+    }
+    const oldStamp = new Date(nowMs - 60_000)
+    await fs.utimes(logFor(waitingOld), oldStamp, oldStamp)
+
+    const tracker = new SessionActivityTracker()
+    const [capped] = await tracker.enrich([{ ...session('antigravity', logFor(capParent)), agentSessionId: capParent }])
+    expect(capped.activity).toMatchObject({ running: 1, total: 257, unknown: 1 })
+    expect(capped.activity!.subagents[0]).toMatchObject({ id: waitingOld, activity: { phase: 'tool', label: 'Waiting on background tasks' } })
+  } finally {
+    db.close()
+    if (origAgy === undefined) delete process.env.AGENTBOARD_ANTIGRAVITY_HOME
+    else process.env.AGENTBOARD_ANTIGRAVITY_HOME = origAgy
+  }
 })
 
 test('Kimi activity reduces turn lifecycle, tools, interactions, interrupts, and subagents', async () => {
