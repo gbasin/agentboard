@@ -1,6 +1,6 @@
 // Bounded passive activity reader for live sessions only. Cold reads use a
 // tail, then consume append-only bytes. Never executes harness commands.
-import { antigravityConversation, antigravitySessionId } from './antigravityLogs'
+import { antigravityConversation, antigravitySessionId, type AntigravityConversation } from './antigravityLogs'
 import { kimiSessionInfo } from './kimiLogs'
 import fs from 'node:fs/promises'
 import type { Stats } from 'node:fs'
@@ -16,6 +16,7 @@ const SUMMARY_LIMIT = 20_000
 const DETAIL_LIMIT = 40
 const CHILD_READ_LIMIT = 256
 const STALE_MS = 15 * 60 * 1000
+const AGY_WAIT_STALE_MS = 60 * 60 * 1000
 // Between full passes only the last selection and new paths are re-stat'ed,
 // so a resumed old child can take this long to enter the read cap.
 const FULL_RANK_MS = 30 * 1000
@@ -72,6 +73,8 @@ interface ClaudeRanking {
   hot: Set<string>
   pending: Map<string, ClaudeCandidate>
 }
+
+const ACTIVE_AGY_STATUSES = new Set(['CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_BUSY', 'CASCADE_RUN_STATUS_CANCELING'])
 
 const unknown = (): AgentActivity => ({ phase: 'unknown', label: 'Activity unknown', tools: [] })
 
@@ -258,7 +261,7 @@ export class SessionActivityTracker {
   // rather than whichever names sort first. A full stat pass runs at most
   // every FULL_RANK_MS; between passes only the previous selection and newly
   // listed paths are re-stat'ed.
-  private async select(parentLog: string, paths: string[]): Promise<string[]> {
+  private async select(parentLog: string, paths: string[], kind: 'codex' | 'antigravity' | 'kimi'): Promise<string[]> {
     if (paths.length <= CHILD_READ_LIMIT) {
       this.rankings.delete(parentLog)
       return paths
@@ -274,7 +277,9 @@ export class SessionActivityTracker {
       let mtime = -Infinity
       try { mtime = (await fs.stat(logPath)).mtimeMs } catch { /* missing files sort last */ }
       const last = this.summaries.get(logPath)
-      const live = !!last && isLive(observed(last.activity))
+      const base = last ? observed(last.activity) : unknown()
+      const agyId = kind === 'antigravity' ? antigravitySessionId(logPath) : null
+      const live = isLive(agyId ? applyAntigravitySummary(base, antigravityConversation(agyId)) : base)
       stamped.push({ logPath, live, mtime })
       if (stamped.length % STAT_PROGRESS_EVERY === 0) this.progress?.()
     }
@@ -296,7 +301,8 @@ export class SessionActivityTracker {
       }
       const kind = session.agentType as 'claude' | 'codex' | 'antigravity' | 'kimi'
       const parentLog = session.logFilePath!
-      const main = await this.read(parentLog, kind)
+      const rawMain = await this.read(parentLog, kind)
+      const main = kind === 'antigravity' ? applyAntigravitySummary(rawMain, antigravityConversation(session.agentSessionId!)) : rawMain
       const paths = [...new Set(getSubagentLogPaths(parentLog, kind, session.agentSessionId!))].filter(p => p !== parentLog)
       let children: SubagentActivity[]
       if (kind === 'claude') {
@@ -304,19 +310,25 @@ export class SessionActivityTracker {
         children = await this.claudeChildren(parentLog, paths)
       } else {
         children = []
-        for (const logPath of await this.select(parentLog, paths)) {
+        for (const logPath of await this.select(parentLog, paths, kind)) {
           const agyId = kind === 'antigravity' ? antigravitySessionId(logPath) : null
+          const agySummary = agyId ? antigravityConversation(agyId) : null
           const kimiId = kind === 'kimi' ? kimiSessionInfo(logPath)?.agentId ?? null : null
           const id = agyId ?? kimiId ?? childId(logPath)
-          const activity = await this.read(logPath, kind)
-          const name = (agyId && antigravityConversation(agyId)?.agent_name.slice(0, 120)) || this.cursors.get(logPath)?.state.name || this.summaries.get(logPath)?.name || id
+          const rawActivity = await this.read(logPath, kind)
+          const activity = agySummary ? applyAntigravitySummary(rawActivity, agySummary) : rawActivity
+          const name = agySummary?.agent_name.slice(0, 120) || this.cursors.get(logPath)?.state.name || this.summaries.get(logPath)?.name || id
           children.push({ id, name, activity })
         }
       }
       const running = children.filter(c => c.activity.phase === 'model' || c.activity.phase === 'tool').length
       const uncertain = children.filter(c => c.activity.phase === 'unknown').length + paths.length - children.length
       const blocked = children.filter(c => c.activity.phase === 'blocked').length
-      children.sort((a, b) => priority(a.activity) - priority(b.activity) || a.id.localeCompare(b.id))
+      children.sort((a, b) =>
+        priority(a.activity) - priority(b.activity) ||
+        (!isLive(a.activity) ? recentAt(b.activity) - recentAt(a.activity) : 0) ||
+        a.id.localeCompare(b.id)
+      )
       const activity: SessionActivity = {
         main, running, unknown: uncertain, blocked, total: paths.length,
         subagents: children.slice(0, DETAIL_LIMIT), truncated: paths.length > DETAIL_LIMIT,
@@ -376,10 +388,59 @@ function priority(activity: AgentActivity): number {
   return activity.phase === 'blocked' ? 0 : activity.phase === 'idle' ? 3 : activity.phase === 'unknown' ? 2 : 1
 }
 
-function observed(activity: AgentActivity): AgentActivity {
+function recentAt(activity: AgentActivity): number {
+  return activity.updatedAt ? Date.parse(activity.updatedAt) || 0 : 0
+}
+
+function parseSummaryTime(raw: string): string | undefined {
+  if (!raw) return undefined
+  const iso = raw.includes('T') ? raw : raw.replace(' ', 'T')
+  const ms = Date.parse(/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`)
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined
+}
+
+function latestTimestamp(a?: string, b?: string): string | undefined {
+  const aMs = a ? Date.parse(a) : NaN
+  const bMs = b ? Date.parse(b) : NaN
+  if (!Number.isFinite(aMs)) return Number.isFinite(bMs) ? b : undefined
+  if (!Number.isFinite(bMs)) return a
+  return bMs > aMs ? b : a
+}
+
+function applyAntigravitySummary(activity: AgentActivity, summary: AntigravityConversation | null): AgentActivity {
+  if (!summary) return activity
+  const summaryTime = parseSummaryTime(summary.last_modified_time)
+  const updatedAt = latestTimestamp(activity.updatedAt, summaryTime)
+  const transcriptMs = activity.updatedAt ? Date.parse(activity.updatedAt) : NaN
+  const summaryMs = summaryTime ? Date.parse(summaryTime) : NaN
+  const transcriptNewer = isLive(activity) && Number.isFinite(transcriptMs) && Number.isFinite(summaryMs) && transcriptMs > summaryMs
+  if (summary.killed && !transcriptNewer) return { ...activity, phase: 'idle', label: 'Stopped', tools: [], updatedAt }
+  if (summary.has_waiting_steps && !transcriptNewer) {
+    return observed(activity.phase === 'blocked'
+      ? { ...activity, updatedAt }
+      : { ...activity, phase: 'blocked', label: 'Waiting for input', updatedAt }, AGY_WAIT_STALE_MS)
+  }
+  if (ACTIVE_AGY_STATUSES.has(summary.status)) {
+    return observed(isLive(activity)
+      ? { ...activity, updatedAt }
+      : { phase: 'model', label: 'Model turn active', tools: [], updatedAt })
+  }
+  if (summary.not_fully_idle) {
+    return observed(isLive(activity)
+      ? { ...activity, updatedAt }
+      : { phase: 'tool', label: 'Waiting on background tasks', tools: [], updatedAt }, AGY_WAIT_STALE_MS)
+  }
+  if (summary.status === 'CASCADE_RUN_STATUS_IDLE' && activity.phase !== 'idle' &&
+    Number.isFinite(transcriptMs) && Number.isFinite(summaryMs) && summaryMs >= transcriptMs) {
+    return { phase: 'idle', label: 'Turn finished', tools: [], updatedAt: summaryTime }
+  }
+  return updatedAt === activity.updatedAt ? activity : { ...activity, updatedAt }
+}
+
+function observed(activity: AgentActivity, staleMs = STALE_MS): AgentActivity {
   // Silence is uncertainty, never proof of completion.
-  if (isLive(activity) && activity.updatedAt && Date.now() - Date.parse(activity.updatedAt) > STALE_MS) {
-    return { ...activity, phase: 'unknown', label: 'No lifecycle signal for 15m', tools: [] }
+  if (isLive(activity) && activity.updatedAt && Date.now() - Date.parse(activity.updatedAt) > staleMs) {
+    return { ...activity, phase: 'unknown', label: `No lifecycle signal for ${Math.round(staleMs / 60_000)}m`, tools: [] }
   }
   return activity
 }

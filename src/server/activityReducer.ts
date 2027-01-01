@@ -76,20 +76,29 @@ export function reduceActivity(state: ActivityState, value: unknown, kind: 'clau
     return
   }
   if (kind === 'antigravity') {
-    if (!Number.isInteger(e.step_index) || e.status !== 'DONE') return
-    if (e.type === 'USER_INPUT' && e.source === 'USER_EXPLICIT' || e.type === 'SYSTEM_MESSAGE' && e.source === 'SYSTEM') {
+    if (!Number.isInteger(e.step_index)) return
+    if (e.status === 'CANCELED' && e.type === 'PLANNER_RESPONSE' && e.source === 'MODEL') {
+      state.tools.clear()
+      state.phase = 'idle'
+      state.idleReason = 'Interrupted'
+      if (typeof e.created_at === 'string') state.updatedAt = e.created_at
+      return
+    }
+    if (e.status === 'DONE' && (e.type === 'USER_INPUT' && e.source === 'USER_EXPLICIT' || e.type === 'SYSTEM_MESSAGE' && e.source === 'SYSTEM')) {
       state.tools.clear()
       state.phase = 'model'
-    } else if (e.type === 'PLANNER_RESPONSE' && e.source === 'MODEL') {
+    } else if (e.status === 'DONE' && e.type === 'PLANNER_RESPONSE' && e.source === 'MODEL') {
       state.tools.clear()
       state.phase = 'idle'
       if (Array.isArray(e.tool_calls)) {
         e.tool_calls.forEach((call, i) => tool(state, String(Number(e.step_index) + 1 + i), record(call).name))
       }
-    } else if ((e.type === 'GENERIC' || e.type === 'RUN_COMMAND') && e.source === 'MODEL') {
+    } else if ((e.type === 'GENERIC' || e.type === 'RUN_COMMAND') && e.source === 'MODEL' &&
+      AGY_TOOL_END_STATUSES.has(String(e.status))) {
       state.tools.delete(String(e.step_index))
       state.phase = state.tools.size ? 'tool' : 'model'
     } else return
+    state.idleReason = undefined
     if (typeof e.created_at === 'string') state.updatedAt = e.created_at
     return
   }
@@ -185,15 +194,18 @@ export function reduceActivity(state: ActivityState, value: unknown, kind: 'clau
   if (relevant && typeof e.timestamp === 'string') state.updatedAt = e.timestamp
 }
 
+const AGY_TOOL_END_STATUSES = new Set(['DONE', 'ERROR', 'RUNNING', 'CANCELED', 'INVALID'])
+const INPUT_WAIT_TOOL = /^(AskUserQuestion|ask_question|request_user_input|request_user_input_async)$/
+
 export function activitySnapshot(state: ActivityState): AgentActivity {
   const tools = [...new Set(state.tools.values())].sort()
   const label = state.phase === 'tool'
-    ? tools.some(t => /^(AskUserQuestion|request_user_input|request_user_input_async)$/.test(t))
+    ? tools.some(t => INPUT_WAIT_TOOL.test(t))
       ? 'Waiting for input'
       : tools.some(t => /^(wait_agent|wait)$/.test(t)) ? 'Waiting on tool or agents'
       : `Tool pending: ${tools.slice(0, 3).join(', ')}${tools.length > 3 ? ` +${tools.length - 3} more` : ''}`
     : state.phase === 'model' ? 'Model turn active'
     : state.phase === 'idle' ? state.idleReason ?? 'Turn finished' : 'Activity unknown'
-  const phase = state.phase === 'tool' && tools.length === 1 && /^(AskUserQuestion|request_user_input|request_user_input_async)$/.test(tools[0]) ? 'blocked' : state.phase
+  const phase = state.phase === 'tool' && tools.length === 1 && INPUT_WAIT_TOOL.test(tools[0]) ? 'blocked' : state.phase
   return { phase, label, updatedAt: state.updatedAt, tools: tools.slice(0, 8) }
 }

@@ -21,26 +21,86 @@ export function antigravitySessionId(file: string): string | null {
 }
 
 // Keep the vendor-owned WAL database read-only. Follow atomic replacements and
-// let SQLite's data_version invalidate the parent index across connections.
-let database: { path: string; ino: number; db: Database; version?: number; children: Map<string, string[]> } | undefined
-function summaries() {
+// let SQLite's data_version / schema_version invalidate caches across connections.
+const LAST_KNOWN_LIMIT = 2048
+interface SummariesCatalog {
+  path: string
+  ino: number
+  db: Database
+  version?: number
+  schemaVersion?: number
+  conversationQuery?: ReturnType<Database['query']>
+  children: Map<string, string[]>
+  lastKnown: Map<string, AntigravityConversation>
+}
+let database: SummariesCatalog | undefined
+function summaries(): SummariesCatalog {
   const file = path.join(antigravityHome(), 'conversation_summaries.db')
   const stat = fs.statSync(file)
   if (database?.path !== file || database.ino !== stat.ino) {
     database?.db.close()
     database = undefined
-    database = { path: file, ino: stat.ino, db: new Database(file, { readonly: true }), children: new Map() }
+    const db = new Database(file, { readonly: true })
+    db.run('PRAGMA busy_timeout = 250')
+    database = { path: file, ino: stat.ino, db, children: new Map(), lastKnown: new Map() }
   }
   return database
 }
 
-interface Conversation { workspace_uris: string; parent_conversation_id: string; agent_name: string }
-export function antigravityConversation(id: string) {
+export interface AntigravityConversation {
+  workspace_uris: string
+  parent_conversation_id: string
+  agent_name: string
+  status: string
+  not_fully_idle: number
+  killed: number
+  has_waiting_steps: number
+  last_modified_time: string
+}
+
+const OPTIONAL_CONVERSATION_COLUMNS: ReadonlyArray<readonly [string, string]> = [
+  ['status', "'' AS status"],
+  ['not_fully_idle', '0 AS not_fully_idle'],
+  ['killed', '0 AS killed'],
+  ['has_waiting_steps', '0 AS has_waiting_steps'],
+  ['last_modified_time', "'' AS last_modified_time"],
+]
+
+function conversationQuery(catalog: SummariesCatalog) {
+  const schemaVersion = catalog.db.query<{ schema_version: number }, []>('PRAGMA schema_version').get()!.schema_version
+  if (!catalog.conversationQuery || catalog.schemaVersion !== schemaVersion) {
+    const columns = new Set(
+      catalog.db.query<{ name: string }, []>('PRAGMA table_info(conversation_summaries)').all().map(col => col.name)
+    )
+    const select = [
+      'workspace_uris',
+      'parent_conversation_id',
+      'agent_name',
+      ...OPTIONAL_CONVERSATION_COLUMNS.map(([name, fallback]) => columns.has(name) ? name : fallback),
+    ].join(', ')
+    catalog.conversationQuery = catalog.db.query<AntigravityConversation, [string]>(
+      `SELECT ${select} FROM conversation_summaries WHERE conversation_id = ?`
+    )
+    catalog.schemaVersion = schemaVersion
+  }
+  return catalog.conversationQuery
+}
+
+export function antigravityConversation(id: string): AntigravityConversation | null {
   try {
-    return summaries().db.query<Conversation, [string]>(
-      'SELECT workspace_uris, parent_conversation_id, agent_name FROM conversation_summaries WHERE conversation_id = ?'
-    ).get(id)
-  } catch { return null }
+    const catalog = summaries()
+    const row = conversationQuery(catalog).get(id) as AntigravityConversation | null
+    if (row) {
+      catalog.lastKnown.delete(id)
+      catalog.lastKnown.set(id, row)
+      if (catalog.lastKnown.size > LAST_KNOWN_LIMIT) {
+        catalog.lastKnown.delete(catalog.lastKnown.keys().next().value!)
+      }
+    } else {
+      catalog.lastKnown.delete(id)
+    }
+    return row
+  } catch { return database?.lastKnown.get(id) ?? null }
 }
 
 export function antigravityDescendants(log: string, parent: string): string[] {

@@ -135,7 +135,7 @@ export default function SessionActivity({ session, statusClassName, statusConten
             )}
             <details className="mt-1 border-t border-border pt-3 text-[11px] leading-relaxed text-secondary">
               <summary className="cursor-pointer rounded hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">How activity is detected</summary>
-              <p className="mt-2">From logs. Pending tools may await approval. Silence for 15 minutes means unknown.</p>
+              <p className="mt-2">From logs and harness status. Pending tools may await approval. Silence for 15 minutes (60 minutes for Antigravity background waits) means unknown.</p>
             </details>
           </Popover.Popup>
         </Popover.Positioner>
