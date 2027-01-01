@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.3](https://github.com/gbasin/agentboard/compare/v0.50.2...v0.50.3) (2027-01-01)
+
+
+### Bug Fixes
+
+* track Antigravity background tasks, cancellations, and approval waits in activity ([#672](https://github.com/gbasin/agentboard/issues/672)) ([9cfb713](https://github.com/gbasin/agentboard/commit/9cfb713968666f6f51940605b413e49a948a81c0))
+
 ## [0.50.2](https://github.com/gbasin/agentboard/compare/v0.50.1...v0.50.2) (2026-12-29)
 
 
